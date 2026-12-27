@@ -21,6 +21,8 @@
 #include <cstdint>      //std::int64_t
 #include <cstring>      //memcpy
 #include <type_traits>  //std::is_arithmetic
+#include <ostream>      //std::ostream
+#include <istream>      //std::istream
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -56,13 +58,13 @@ namespace Gudhi::multi_filtration {
  *
  * The generators are always internally ordered by the second parameter.
  *
- * `std::numeric_limits<Multi_parameter_filtration_value<Degree_bifiltration>, Co>` will behave such that:
+ * `std::numeric_limits<Multi_parameter_filtration_value<Degree_bifiltration, Co>>` will behave such that:
  * - `::has_infinity` returns `true` if and only if `Co` is false and `T` is floating point type,
  * - `::has_quiet_NaN` returns `true`,
  * - `::max(int)` and `::lowest(int)` only compile when `Co` is false.
  *
  * At construction, the format will be \f$ [(v_0,0), (v_1,1), (v_2,2), ..., (v_{k-1},k-1)] \f$, but it is possible
- * to set a shit and step value to get
+ * to set a shift and step value to get
  * \f$ [(v_0,shift+0\cdot step),(v_1,shift+1\cdot step),(v_2,shift+2\cdot step),...,(v_{k-1},shift+(k-1)\cdot step)] \f$
  * using @ref Degree_bifiltration::set_mapping "":
  * ```
@@ -110,9 +112,8 @@ class Degree_bifiltration {
     // necessary for boost::iterator_range to be able to use operator[].
     // Seg fails otherwise for some reasons
     reference operator[](difference_type n) const {
-      GUDHI_CHECK(n == -1 || n == 0 || n == 1, std::out_of_range("Out of range index for Generator."));
-      if (n < 0) return second_;
-      return (index_ == 0) ? *ptr_first_ : second_;
+      GUDHI_CHECK(n + index_ == 0 || n + index_ == 1, std::out_of_range("Out of range index for Generator."));
+      return (n + index_ == 0) ? *ptr_first_ : second_;
     }
 
    private:
@@ -272,11 +273,11 @@ class Degree_bifiltration {
     if (val == T_inf<>) return T_inf<std::int64_t>;
 
     val -= shift_;
-    T g = val / step_;
-    if (g < 0 || g * step_ != val) return null_value<std::int64_t>();
     // lets say that std::int64_t is good enough here, as practical values should all fit in there
     // TODO: but could be more subtile depending on T
-    return static_cast<std::int64_t>(g);
+    auto g = static_cast<std::int64_t>(val / step_);
+    if (g < 0 || static_cast<value_type>(g) * step_ != val) return null_value<std::int64_t>();
+    return g;
   }
 
   template <typename U>
@@ -292,8 +293,8 @@ class Degree_bifiltration {
    * @brief Sets the shift and step value of the implicit axis.
    * That is \f$ implicit\_value = shift + generator\_index \cdot step \f$.
    * Argument `step` has to be non-zero.
-   * For @ref Multi_parameter_filtration_value::operator< (resp. `>` etc.) to work,
-   * both arguments have to be integers and `step` has to be strictly positive.
+   * For @ref Multi_parameter_filtration_value::operator< (resp. `>` etc.) to work, both arguments have to be integers
+   * and `step` positive (i.e. values of the implicit parameter have to be increasing with index).
    */
   void set_mapping(T shift, T step) {
     GUDHI_CHECK(step != 0, std::invalid_argument("Step cannot be zero."));
@@ -408,19 +409,34 @@ class Degree_bifiltration {
    * @brief Outstream operator.
    */
   friend std::ostream &operator<<(std::ostream &stream, const Degree_bifiltration &f) {
-    const size_type num_gen = f.num_generators();
-    const size_type num_param = f.num_parameters();
+    return detail::_write_filtration_value(
+        stream, f, [](std::ostream &stream, const Degree_bifiltration &f, size_type numGen, size_type numParam) {
+          if (numParam != 2) throw std::invalid_argument("Invalid incoming stream format for Degree_bifiltration.");
+          for (size_type i = 0; i < numGen; ++i) {
+            stream << f.generators_[i] << " ";
+          }
+          stream << "; shift=" << f.shift_ << ", step=" << f.step_;
+        });
+  }
 
-    stream << "( k = " << num_gen << " ) ( p = " << num_param << " ) [ ";
-    for (size_type i = 0; i < f.generators_.size(); ++i) {
-      stream << f.generators_[i] << " ";
-    }
-    stream << "] shift=" << f.shift_ << ", step=" << f.step_;
-
-    return stream;
+  /**
+   * @brief Instream operator.
+   */
+  friend std::istream &operator>>(std::istream &stream, Degree_bifiltration &f) {
+    return detail::_read_filtration_value(
+        stream, f, [](std::istream &stream, Degree_bifiltration &f, size_type numGen, size_type numParam) {
+          for (size_type i = 0; i < numGen; ++i) {
+            f.generators_[i] = detail::_get_value<value_type>(stream);
+            if (!stream.good()) throw std::invalid_argument("Invalid incoming stream format for Degree_bifiltration.");
+          }
+          stream.ignore(9, '=') >> f.shift_;
+          stream.ignore(8, '=') >> f.step_;
+          if (!stream.good()) throw std::invalid_argument("Invalid incoming stream format for Degree_bifiltration.");
+        });
   }
 
   friend char *serialize_value_to_char_buffer(const Degree_bifiltration &value, char *start) {
+    using Gudhi::serialize_value_to_char_buffer;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     char *curr = start;
     curr = serialize_value_to_char_buffer(value.generators_, curr);
     curr = serialize_value_to_char_buffer(value.shift_, curr);
@@ -429,6 +445,7 @@ class Degree_bifiltration {
   }
 
   friend const char *deserialize_value_from_char_buffer(Degree_bifiltration &value, const char *start) {
+    using Gudhi::deserialize_value_from_char_buffer;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     const char *curr = start;
     curr = deserialize_value_from_char_buffer(value.generators_, curr);
     curr = deserialize_value_from_char_buffer(value.shift_, curr);
@@ -437,6 +454,7 @@ class Degree_bifiltration {
   }
 
   friend std::size_t get_serialization_size_of(const Degree_bifiltration &value) {
+    using Gudhi::get_serialization_size_of;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     std::size_t size = get_serialization_size_of(value.generators_);
     size += get_serialization_size_of(value.shift_);
     size += get_serialization_size_of(value.step_);
@@ -445,7 +463,7 @@ class Degree_bifiltration {
 
  private:
   Underlying_container generators_; /**< Container of the filtration value elements. */
-  value_type dummy_g_;              /**< Dummy value for the first parameter, such that a reference can be returned. */
+  value_type dummy_g_;              /**< Dummy value for the 2nd parameter, such that a reference can be returned. */
   value_type shift_;                /**< Shift value for value of implicit axis. */
   value_type step_;                 /**< Step value for value of implicit axis. */
 

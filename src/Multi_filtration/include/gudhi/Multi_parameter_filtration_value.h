@@ -24,6 +24,7 @@
 #include <cstring>      //memcpy
 #include <iterator>     //std::distance
 #include <ostream>      //std::ostream
+#include <istream>      //std::istream
 #include <limits>       //std::numerical_limits
 #include <stdexcept>    //std::logic_error
 #include <type_traits>  //std::is_arithmetic
@@ -154,11 +155,11 @@ class Multi_parameter_filtration_value {
 
   /**
    * @brief Default constructor. Builds filtration value with one generator and given number of parameters.
-   * If Co is false, all values are at +inf, if Co is true, all values are at -inf.
+   * If Co is false, all values are at -inf, if Co is true, all values are at +inf.
    *
    * @param numberOfParameters If negative, takes the default value instead. Default value: 2.
    */
-  Multi_parameter_filtration_value(int numberOfParameters = 2)
+  explicit Multi_parameter_filtration_value(int numberOfParameters = 2)
       : generators_(numberOfParameters < 0 ? 2 : numberOfParameters, _get_default_value()) {}
 
   /**
@@ -233,7 +234,7 @@ class Multi_parameter_filtration_value {
   Multi_parameter_filtration_value(const Underlying_container &generators, int numberOfParameters)
       : generators_(generators, numberOfParameters < 0 ? 0 : numberOfParameters) {
     if constexpr (Ensure1Criticality) {
-      if (generators_.num_generators() != 1)
+      if (generators_.num_generators() > 1)
         throw std::invalid_argument("Multiparameter filtration value is not 1-critical.");
     }
   }
@@ -248,7 +249,7 @@ class Multi_parameter_filtration_value {
   Multi_parameter_filtration_value(Underlying_container &&generators, int numberOfParameters)
       : generators_(std::move(generators), numberOfParameters < 0 ? 0 : numberOfParameters) {
     if constexpr (Ensure1Criticality) {
-      if (generators_.num_generators() != 1)
+      if (generators_.num_generators() > 1)
         throw std::invalid_argument("Multiparameter filtration value is not 1-critical.");
     }
   }
@@ -256,12 +257,22 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Builds filtration value by copying given @ref StoragePolicy.
    */
-  Multi_parameter_filtration_value(const StoragePolicy &generators) : generators_(generators) {}
+  Multi_parameter_filtration_value(const StoragePolicy &generators) : generators_(generators) {
+    if constexpr (Ensure1Criticality) {
+      if (generators_.num_generators() > 1)
+        throw std::invalid_argument("Multiparameter filtration value is not 1-critical.");
+    }
+  }
 
   /**
    * @brief Builds filtration value by moving given @ref StoragePolicy.
    */
-  Multi_parameter_filtration_value(StoragePolicy &&generators) : generators_(std::move(generators)) {}
+  Multi_parameter_filtration_value(StoragePolicy &&generators) : generators_(std::move(generators)) {
+    if constexpr (Ensure1Criticality) {
+      if (generators_.num_generators() > 1)
+        throw std::invalid_argument("Multiparameter filtration value is not 1-critical.");
+    }
+  }
 
   /**
    * @brief Copy constructor.
@@ -368,8 +379,12 @@ class Multi_parameter_filtration_value {
    */
   const StoragePolicy &get_underlying_policy() const { return generators_; }
 
+  // TODO: return a real view disabling all unsafe methods?
   /**
-   * @brief Returns reference to underlying value container.
+   * @brief Returns reference to underlying value container. Only meant as a writable view, to modify directly already
+   * existing generators in the container. **Do not** resize it or any other operation which could reallocate it and
+   * invalidate stored pointers. There is also no guarantee that any changes in number of parameters or generators will
+   * be properly registered by the storage class.
    */
   Underlying_container &get_underlying_container() { return generators_.get_underlying_container(); }
 
@@ -453,6 +468,7 @@ class Multi_parameter_filtration_value {
 
   /**
    * @brief Returns the number of generators in the filtration value, i.e. the criticality of the element.
+   * If @ref is_nan is true, there is no guarantee on the value.
    */
   constexpr size_type num_generators() const {
     if constexpr (Ensure1Criticality) {
@@ -562,7 +578,7 @@ class Multi_parameter_filtration_value {
       for (size_type p = 0U; p < a.num_parameters(); ++p) {
         if constexpr (inverse) p = a.num_parameters() - 1 - p;
         if (detail::_is_nan(a(gA, p)) && !detail::_is_nan(b(gB, p))) return false;
-        if (detail::_is_nan(b(gB, p))) return true;
+        if (!detail::_is_nan(a(gA, p)) && detail::_is_nan(b(gB, p))) return true;
         if (a(gA, p) < b(gB, p)) return true;
         if (b(gB, p) < a(gA, p)) return false;
         if constexpr (inverse) p = a.num_parameters() - 1 - p;
@@ -700,6 +716,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Returns a filtration value such that an entry at index \f$ i,j \f$ is equal to \f$ -f(i,j) \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is not ordered anymore if it was. Do not forget to call
+   * @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ -NaN = NaN \f$.
@@ -738,6 +756,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) - r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf - inf = NaN \f$,
@@ -764,6 +784,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ r(p) - f(g,p) \f$
    * if \f$ p < length_r \f$ and to \f$ -f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf - inf = NaN \f$,
@@ -838,6 +860,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) - r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf - inf = NaN \f$,
@@ -887,6 +911,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) + r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf + (-inf) = NaN \f$,
@@ -913,6 +939,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ r(p) + f(g,p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf + (-inf) = NaN \f$,
@@ -981,6 +1009,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) + r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf + (-inf) = NaN \f$,
@@ -1029,6 +1059,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) * r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf * 0 = NaN \f$,
@@ -1057,6 +1089,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ r(p) * f(g,p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf * 0 = NaN \f$,
@@ -1083,6 +1117,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Returns a filtration value such that an entry at index \f$ (g,p) \f$ is equal to \f$ f(g,p) * val \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf * 0 = NaN \f$,
@@ -1106,6 +1142,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Returns a filtration value such that an entry at index \f$ (g,p) \f$ is equal to \f$ val * f(g,p) \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf * 0 = NaN \f$,
@@ -1131,6 +1169,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) * r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf * 0 = NaN \f$,
@@ -1158,6 +1198,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Modifies the first parameter such that an entry at index \f$ (g,p) \f$ is equal to \f$ f(g,p) * val \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ inf * 0 = NaN \f$,
@@ -1184,6 +1226,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) / r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ a / 0 = NaN \f$,
@@ -1215,6 +1259,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ r(p) / f(g,p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ a / 0 = NaN \f$,
@@ -1248,6 +1294,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Returns a filtration value such that an entry at index \f$ (g,p) \f$ is equal to \f$ f(g,p) / val \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ a / 0 = NaN \f$,
@@ -1274,6 +1322,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Returns a filtration value such that an entry at index \f$ (g,p) \f$ is equal to \f$ val / f(g,p) \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ a / 0 = NaN \f$,
@@ -1306,6 +1356,8 @@ class Multi_parameter_filtration_value {
    * \f$ 0 \leq g \leq num\_generators \f$ and \f$ 0 \leq p \leq num\_parameters \f$ is equal to \f$ f(g,p) / r(p) \f$
    * if \f$ p < length_r \f$ and to \f$ f(g,p) \f$ otherwise.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ a / 0 = NaN \f$,
@@ -1335,6 +1387,8 @@ class Multi_parameter_filtration_value {
   /**
    * @brief Modifies the first parameter such that an entry at index \f$ (g,p) \f$ is equal to \f$ f(g,p) / val \f$.
    * If `StoragePolicy` has a fixed parameter, this one will not change value.
+   * Note that it means that the resulting value is potentially not ordered or simplified anymore if it was. Do not
+   * forget to call @ref simplify before calling another method expecting it.
    *
    * Used conventions:
    * - \f$ a / 0 = NaN \f$,
@@ -1828,21 +1882,31 @@ class Multi_parameter_filtration_value {
    * value. The ranges correspond to the possible values of the parameters, ordered by increasing value, forming
    * therefore all together a 2D grid.
    *
+   * Note that if @ref StoragePolicy::has_an_implicit_axis is true, the values at that fixed parameter will not change
+   * from the projection.
+   *
    * @tparam OneDimArray A range of values \f$ U \f$ convertible into `T`. Has to implement
    * a begin, end and operator[] method and a `value_type` definition equal to \f$ U \f$.
    * @param grid Vector of @p OneDimArray with size at least number of filtration parameters. Each array has to be
    * ordered by increasing value.
-   * @param coordinate If true, the values are set to the coordinates of the projection in the grid. If false,
-   * the values are set to the values at the coordinates of the projection.
+   * @param coordinate If true, the values are set to the coordinates of the projection in the grid (and are not
+   * simplified). If false, the values are set to the values at the coordinates of the projection.
    */
   template <typename OneDimArray>
   void project_onto_grid(const std::vector<OneDimArray> &grid, bool coordinate = true) {
+    using U = typename OneDimArray::value_type;
+
     GUDHI_CHECK(
         grid.size() >= num_parameters(),
         std::invalid_argument("The grid should not be smaller than the number of parameters in the filtration value."));
 
     auto project_generator_value = [&](value_type &val, const OneDimArray &filtration) -> void {
-      auto v = static_cast<typename OneDimArray::value_type>(val);
+      if (detail::_is_nan(val) || val == T_inf) return;
+      if (val == T_m_inf) {
+        val = coordinate ? 0 : static_cast<value_type>(filtration[0]);
+        return;
+      }
+      U v = static_cast<U>(val);
       std::size_t d = std::distance(filtration.begin(), std::lower_bound(filtration.begin(), filtration.end(), v));
       if (d == filtration.size()) {
         val = coordinate ? static_cast<value_type>(d) : T_inf;
@@ -1874,6 +1938,10 @@ class Multi_parameter_filtration_value {
         });
       });
       // TODO: simplify also in case of coordinate == true ?
+      // the class looses it's meaning as filtration value when it just contain coordinates (mostly useful for
+      // differentiation in ML pipelines) so the user could prefer no simplification to keep a correspondence for
+      // example. but at the same time, as the rows of the grid are ordered by increasing value, a simplified coordinate
+      // version should still hold the same properties? To see with usage.
       if (!coordinate && num_generators() > 1) {
         if constexpr (StoragePolicy::has_minimal_set_representation)
           simplify();
@@ -1985,6 +2053,9 @@ class Multi_parameter_filtration_value {
    * value. The ranges correspond to the possible values of the parameters, ordered by increasing value, forming
    * therefore all together a 2D grid.
    *
+   * Note that if @ref StoragePolicy::has_an_implicit_axis is true, the values at that fixed parameter will not change
+   * from the projection.
+   *
    * @tparam OutValue Signed arithmetic type. Default value: std::int32_t.
    * @tparam RandomAccessArray A range of values \f$ U \f$ convertible into `T`. Has to implement
    * a begin, end and operator[] method and a `value_type` definition equal to \f$ U \f$.
@@ -2086,21 +2157,7 @@ class Multi_parameter_filtration_value {
    * @brief Outstream operator.
    */
   friend std::ostream &operator<<(std::ostream &stream, const Multi_parameter_filtration_value &f) {
-    const size_type num_gen = f.num_generators();
-    const size_type num_param = f.num_parameters();
-
-    stream << "( k = " << num_gen << " ) ( p = " << num_param << " ) [ ";
-    for (size_type g = 0; g < num_gen; ++g) {
-      stream << "[";
-      for (size_type p = 0; p < num_param; ++p) {
-        stream << f(g, p);
-        if (p < num_param - 1) stream << ", ";
-      }
-      stream << "]";
-      if (g < num_gen - 1) stream << "; ";
-    }
-    stream << " ]";
-
+    stream << f.get_underlying_policy();
     return stream;
   }
 
@@ -2108,44 +2165,7 @@ class Multi_parameter_filtration_value {
    * @brief Instream operator.
    */
   friend std::istream &operator>>(std::istream &stream, Multi_parameter_filtration_value &f) {
-    size_type num_gen;
-    size_type num_param;
-    char delimiter;
-    stream >> delimiter;  // (
-    stream >> delimiter;  // k
-    stream >> delimiter;  // =
-    if (delimiter != '=')
-      throw std::invalid_argument("Invalid incoming stream format for Multi_parameter_filtration_value.");
-    stream >> num_gen;
-    if (!stream.good())
-      throw std::invalid_argument("Invalid incoming stream format for Multi_parameter_filtration_value.");
-    stream >> delimiter;  // )
-    stream >> delimiter;  // (
-    stream >> delimiter;  // p
-    stream >> delimiter;  // =
-    stream >> num_param;
-    if (!stream.good())
-      throw std::invalid_argument("Invalid incoming stream format for Multi_parameter_filtration_value.");
-    f = Multi_parameter_filtration_value(num_param);
-    f.generators_.set_num_generators(num_gen, _get_default_null_value());
-    stream >> delimiter;  // )
-    stream >> delimiter;  // [
-    if (delimiter != '[')
-      throw std::invalid_argument("Invalid incoming stream format for Multi_parameter_filtration_value.");
-    if (num_gen == 0) return stream;
-    for (size_type i = 0; i < num_gen; ++i) {
-      stream >> delimiter;  // [
-      for (size_type j = 0; j < num_param; ++j) {
-        f(i, j) = detail::_get_value<value_type>(stream);
-        if (!stream.good())
-          throw std::invalid_argument("Invalid incoming stream format for Multi_parameter_filtration_value.");
-        stream >> delimiter;  // , or last ]
-      }
-      stream >> delimiter;  // ; or last ]
-    }
-    if (delimiter != ']')
-      throw std::invalid_argument("Invalid incoming stream format for Multi_parameter_filtration_value.");
-
+    stream >> f.get_underlying_policy();
     return stream;
   }
 
@@ -2306,6 +2326,7 @@ class Multi_parameter_filtration_value {
    * @return End position of the serialization in the buffer.
    */
   friend char *serialize_value_to_char_buffer(const Multi_parameter_filtration_value &value, char *start) {
+    using Gudhi::serialize_value_to_char_buffer;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     return serialize_value_to_char_buffer(value.generators_, start);
   }
 
@@ -2317,13 +2338,20 @@ class Multi_parameter_filtration_value {
    * @return End position of the serialization in the buffer.
    */
   friend const char *deserialize_value_from_char_buffer(Multi_parameter_filtration_value &value, const char *start) {
-    return deserialize_value_from_char_buffer(value.generators_, start);
+    using Gudhi::deserialize_value_from_char_buffer;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
+    const char *end = deserialize_value_from_char_buffer(value.generators_, start);
+    if constexpr (Ensure1Criticality) {
+      if (value.generators_.num_generators() != 1)
+        throw std::invalid_argument("Underlying buffer does not contain a 1-critical value.");
+    }
+    return end;
   }
 
   /**
    * @brief Returns the serialization size of the given filtration value.
    */
   friend std::size_t get_serialization_size_of(const Multi_parameter_filtration_value &value) {
+    using Gudhi::get_serialization_size_of;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     return get_serialization_size_of(value.generators_);
   }
 
@@ -2456,16 +2484,18 @@ class Multi_parameter_filtration_value {
         // for each generator in b, verify if it is in the cone of at least one generator of a
         bool isContained = false;
         for (size_type j = 0; j < a.num_generators() && !isContained; ++j) {
+          size_type aj = Co ? a.num_generators() - 1 - j : j;
+          size_type bi = Co ? b.num_generators() - 1 - i : i;
           // lexicographical order, so if a[j][0] strictly dom b[j][0], than a[j'] can never contain b[i]
           // for all j' > j.
           if constexpr (strict) {
             if constexpr (StoragePolicy::has_lexicographical_storage)
-              if (_dominates(a.generators_(j, 0), b.generators_(i, 0))) return false;
-            isContained = _strictly_contains(a.generators_, j, b.generators_, i);
+              if (_dominates(a.generators_(aj, 0), b.generators_(bi, 0))) return false;
+            isContained = _strictly_contains(a.generators_, aj, b.generators_, bi);
           } else {
             if constexpr (StoragePolicy::has_lexicographical_storage)
-              if (_strictly_dominates(a.generators_(j, 0), b.generators_(i, 0))) return false;
-            isContained = _contains(a.generators_, j, b.generators_, i);
+              if (_strictly_dominates(a.generators_(aj, 0), b.generators_(bi, 0))) return false;
+            isContained = _contains(a.generators_, aj, b.generators_, bi);
           }
         }
         if (!isContained) return false;

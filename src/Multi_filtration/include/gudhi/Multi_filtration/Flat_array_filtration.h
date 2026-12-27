@@ -21,7 +21,9 @@
 #include <cmath>        //std::isnan, std::min, std::abs
 #include <cstddef>      //std::size_t
 #include <cstring>      //memcpy
+#include <stdexcept>    //std::invalid_argument
 #include <ostream>      //std::ostream
+#include <istream>      //std::istream
 #include <limits>       //std::numerical_limits
 #include <type_traits>  //std::is_arithmetic
 #include <utility>      //std::swap, std::move
@@ -168,6 +170,8 @@ class Flat_array_filtration {
     return As_type<U>(std::move(newContainer), numberOfParameters);
   }
 
+  // **Do not** resize it or any other operation which could reallocate it.
+  // TODO: find a more safe solution, e.g. with a wrapper which disables all reallocating methods?
   Underlying_container &get_underlying_container() { return generators_; }
 
   const Underlying_container &get_underlying_container() const { return generators_; }
@@ -302,10 +306,11 @@ class Flat_array_filtration {
     for (size_type i = 0; i < numGen; ++i) oldToNew[newToOld[i]] = i;
 
     for (size_type i = 0; i < num_generators(); ++i) {
-      size_type j = oldToNew[i];
+      size_type j = newToOld[i];
       if (j != i) {
         swap_generators(i, j);
         std::swap(oldToNew[i], oldToNew[j]);
+        std::swap(newToOld[i], newToOld[oldToNew[j]]);
       }
     }
   }
@@ -321,20 +326,22 @@ class Flat_array_filtration {
     }
   }
 
+  /**
+   * @brief Outstream operator.
+   */
   friend std::ostream &operator<<(std::ostream &stream, const Flat_array_filtration &f) {
-    const size_type num_gen = f.num_generators();
-    const size_type num_param = f.num_parameters();
+    return detail::_write_filtration_value(stream, f, detail::_write_generators<Flat_array_filtration>);
+  }
 
-    stream << "( k = " << num_gen << " ) ( p = " << num_param << " ) [ ";
-    for (size_type i = 0; i < f.generators_.size(); ++i) {
-      stream << f.generators_[i] << " ";
-    }
-    stream << "]";
-
-    return stream;
+  /**
+   * @brief Instream operator.
+   */
+  friend std::istream &operator>>(std::istream &stream, Flat_array_filtration &f) {
+    return detail::_read_filtration_value(stream, f, detail::_read_generators<Flat_array_filtration>);
   }
 
   friend char *serialize_value_to_char_buffer(const Flat_array_filtration &value, char *start) {
+    using Gudhi::serialize_value_to_char_buffer;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     char *curr = start;
     curr = serialize_value_to_char_buffer(value.num_generators(), curr);
     curr = serialize_value_to_char_buffer(value.num_parameters(), curr);
@@ -343,6 +350,7 @@ class Flat_array_filtration {
   }
 
   friend const char *deserialize_value_from_char_buffer(Flat_array_filtration &value, const char *start) {
+    using Gudhi::deserialize_value_from_char_buffer;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     const char *curr = start;
     size_type numParam, numGen;
     curr = deserialize_value_from_char_buffer(numGen, curr);
@@ -353,6 +361,7 @@ class Flat_array_filtration {
   }
 
   friend std::size_t get_serialization_size_of(const Flat_array_filtration &value) {
+    using Gudhi::get_serialization_size_of;  // For Windows, to avoid /Zc:hiddenFriend compilation flag
     std::size_t size = sizeof(size_type) * 2;
     size += get_serialization_size_of(value.generators_);
     return size;

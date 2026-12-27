@@ -292,6 +292,73 @@ void test_comparators() {
 }
 
 template <class F, typename T>
+void test_co_comparators() {
+  const int num_param = 2;
+  std::vector<T> v1, v2, v3;
+
+  if constexpr (F::ensures_1_criticality()) {
+    v1 = {3, 1};
+    v2 = {3, 1};
+    v3 = {2, 0};
+  } else {
+    v1 = {1, 3, 3, 1};
+    v2 = {1, 3, 3, 1};
+    v3 = {2, 0};
+  }
+
+  F f1(v1.begin(), v1.end(), num_param);
+  F f2(v2.begin(), v2.end(), num_param);
+  F f3(v3.begin(), v3.end(), num_param);
+
+  BOOST_CHECK(!(f1 < f1));
+  BOOST_CHECK(!(f1 < f2));
+  BOOST_CHECK(f1 < f3);
+  if constexpr (std::numeric_limits<F>::has_quiet_NaN) BOOST_CHECK(!(f1 < F::nan(num_param)));
+  BOOST_CHECK(!(f1 < F::inf(num_param)));
+  BOOST_CHECK(f1 < F::minus_inf(num_param));
+
+  BOOST_CHECK(f1 <= f1);
+  BOOST_CHECK(f1 <= f2);
+  BOOST_CHECK(f1 <= f3);
+  if constexpr (std::numeric_limits<F>::has_quiet_NaN) BOOST_CHECK(!(f1 <= F::nan(num_param)));
+  BOOST_CHECK(!(f1 <= F::inf(num_param)));
+  BOOST_CHECK(f1 <= F::minus_inf(num_param));
+
+  BOOST_CHECK(!(f1 > f1));
+  BOOST_CHECK(!(f1 > f2));
+  BOOST_CHECK(!(f1 > f3));
+  if constexpr (std::numeric_limits<F>::has_quiet_NaN) BOOST_CHECK(!(f1 > F::nan(num_param)));
+  BOOST_CHECK(f1 > F::inf(num_param));
+  BOOST_CHECK(!(f1 > F::minus_inf(num_param)));
+
+  BOOST_CHECK(f1 >= f1);
+  BOOST_CHECK(f1 >= f2);
+  BOOST_CHECK(!(f1 >= f3));
+  if constexpr (std::numeric_limits<F>::has_quiet_NaN) BOOST_CHECK(!(f1 >= F::nan(num_param)));
+  BOOST_CHECK(f1 > F::inf(num_param));
+  BOOST_CHECK(!(f1 > F::minus_inf(num_param)));
+
+  BOOST_CHECK(f1 == f1);
+  BOOST_CHECK(f1 == f2);
+  BOOST_CHECK(!(f1 == f3));
+  if constexpr (std::numeric_limits<F>::has_quiet_NaN) BOOST_CHECK(!(f1 == F::nan(num_param)));
+  BOOST_CHECK(!(f1 == F::inf(num_param)));
+  BOOST_CHECK(!(f1 == F::minus_inf(num_param)));
+
+  BOOST_CHECK(!(f1 != f1));
+  BOOST_CHECK(!(f1 != f2));
+  BOOST_CHECK(f1 != f3);
+  if constexpr (std::numeric_limits<F>::has_quiet_NaN) BOOST_CHECK(f1 != F::nan(num_param));
+  BOOST_CHECK(f1 != F::inf(num_param));
+  BOOST_CHECK(f1 != F::minus_inf(num_param));
+
+  BOOST_CHECK(!(f3 < f1));
+  BOOST_CHECK(!(f3 <= f1));
+  BOOST_CHECK(f3 > f1);
+  BOOST_CHECK(f3 >= f1);
+}
+
+template <class F, typename T>
 void test_lex_comparators() {
   const int num_param = 3;
   std::vector<T> v1, v2, v3, v4, v5;
@@ -511,6 +578,11 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(multi_critical_filtration_comparators, T, list_of_
   test_lex_comparators<Multi_parameter_filtration_value<Nested_array_filtration<T>, false, true>, T>();
   test_co_lex_comparators<Multi_parameter_filtration_value<Nested_array_filtration<T>>, T>();
   test_co_lex_comparators<Multi_parameter_filtration_value<Nested_array_filtration<T>, false, true>, T>();
+
+  test_co_comparators<Multi_parameter_filtration_value<Flat_array_filtration<T>, true, false>, T>();
+  test_co_comparators<Multi_parameter_filtration_value<Flat_array_filtration<T>, true, true>, T>();
+  test_co_comparators<Multi_parameter_filtration_value<Nested_array_filtration<T>, true, false>, T>();
+  test_co_comparators<Multi_parameter_filtration_value<Nested_array_filtration<T>, true, true>, T>();
 }
 
 template <class F, typename T>
@@ -1015,6 +1087,31 @@ void test_add_generators() {
   BOOST_CHECK_EQUAL(f.num_generators(), 1);
   BOOST_CHECK_EQUAL(f.num_parameters(), num_param);
   BOOST_CHECK_EQUAL(f(0, 0), F::T_m_inf);
+
+  std::vector<T> v2 = {2, 2, 1, 3, 3, 1};
+  F f2(v2.begin(), v2.end(), 2);
+  f2.simplify();
+  BOOST_CHECK_EQUAL(f2.num_generators(), 3);
+  BOOST_CHECK_EQUAL(f2.num_parameters(), 2);
+  BOOST_CHECK_EQUAL(f2(0, 0), 1);
+  BOOST_CHECK_EQUAL(f2(0, 1), 3);
+  BOOST_CHECK_EQUAL(f2(1, 0), 2);
+  BOOST_CHECK_EQUAL(f2(1, 1), 2);
+  BOOST_CHECK_EQUAL(f2(2, 0), 3);
+  BOOST_CHECK_EQUAL(f2(2, 1), 1);
+
+  res = f2.add_generator({0, 5});
+  BOOST_CHECK(res);
+  BOOST_CHECK_EQUAL(f2.num_generators(), 4);
+  BOOST_CHECK_EQUAL(f2.num_parameters(), 2);
+  BOOST_CHECK_EQUAL(f2(0, 0), 0);
+  BOOST_CHECK_EQUAL(f2(0, 1), 5);
+  BOOST_CHECK_EQUAL(f2(1, 0), 1);
+  BOOST_CHECK_EQUAL(f2(1, 1), 3);
+  BOOST_CHECK_EQUAL(f2(2, 0), 2);
+  BOOST_CHECK_EQUAL(f2(2, 1), 2);
+  BOOST_CHECK_EQUAL(f2(3, 0), 3);
+  BOOST_CHECK_EQUAL(f2(3, 1), 1);
 
   std::vector<T> v{0,
                    1,
