@@ -35,6 +35,9 @@
 
 #include <gudhi/Debug_utils.h>
 #include <gudhi/serialization_utils.h>
+#include <gudhi/Multi_persistence/Box.h>
+#include <gudhi/Multi_persistence/complex_helpers.h>
+#include <gudhi/Projective_cover_kernel.h>
 #include <gudhi/Multi_parameter_filtration_value.h>  //for lex order
 #include <gudhi/Multi_filtration/multi_filtration_conversions.h>
 
@@ -295,6 +298,19 @@ class Multi_parameter_filtered_complex {
   [[nodiscard]] Dimension get_max_dimension() const { return maxDimension_; }
 
   /**
+   * @brief Returns a box which corners are respectively the greatest common lower bound of all finite filtration
+   * values in the filtration and the lowest common upper bound of them. If at some parameter, there where no finite
+   * values, the lower corner at that parameter will be inf and the upper corner -inf.
+   */
+  [[nodiscard]] Box<T> get_bounding_box() const {
+    return get_bounding_box_of_complex(*this, [this](auto&& to_apply) {
+      for (const auto& f : filtrationValues_) {
+        to_apply(f);
+      }
+    });
+  }
+
+  /**
    * @brief Sorts the container internally such that the cells are ordered first by dimension and then
    * co-lexicographically by filtration values. If two cells have same dimension and same filtration value, they are
    * considered equal (i.e., they relative position from each other does not matter).
@@ -428,6 +444,29 @@ class Multi_parameter_filtered_complex {
   }
 
   /**
+   * @brief Normalizes the finite filtration values with respect to the given box. If no box is given or the given
+   * box is trivial, the current bounding box is used (computed with @ref get_bounding_box) and its corner values at
+   * infinity are rescaled to respectively 0 (lower corner) and 1 (upper corner).
+   *
+   * Not enabled for @ref Gudhi::multi_filtration::StoragePolicy::has_an_implicit_axis equal to true, as the implicit
+   * parameter cannot be properly mapped.
+   *
+   * @tparam U Box template parameter
+   * @param box Box. Default: trivial box.
+   */
+  template <typename U = T>
+  void normalize_filtration_values(const Box<U>& box = {}) {
+    return normalize_filtration_values_in_complex(
+        *this,
+        [this](auto&& to_apply) {
+          for (auto& f : filtrationValues_) {
+            to_apply(f);
+          }
+        },
+        box);
+  }
+
+  /**
    * @brief Builds a new complex by reordering the cells in the given complex with the given permutation map.
    */
   friend Multi_parameter_filtered_complex build_permuted_complex(const Multi_parameter_filtered_complex& complex,
@@ -513,6 +552,48 @@ class Multi_parameter_filtered_complex {
     auto d = complex.dimensions_;
     return Return_complex(std::move(b), std::move(d), std::move(coords));
   }
+
+  /**
+   * @brief Builds a new complex using @ref Projective_cover_kernel. TODO: explain what that means.
+   */
+  friend Multi_parameter_filtered_complex build_slicer_from_projective_cover_kernel(
+      const Multi_parameter_filtered_complex& complex, Dimension dim) {
+    Projective_cover_kernel kernel(complex, dim);
+    return kernel.create_complex();
+  }
+
+  // /**
+  //  * @brief Writes the given complex into a file with scc format. Assumes that every index appearing in a boundary of
+  //  * the complex corresponds to an existing index in the complex (for example, the lowest dimension has always empty
+  //  * boundaries).
+  //  * See @ref build_complex_from_scc_file to build a complex from a scc format file.
+  //  *
+  //  * @param outFilePath Path with file name into which to write.
+  //  * @param complex Complex to write. Every index appearing in a boundary of the complex has to correspond to an
+  //  * existing index in the underlying complex.
+  //  * @param degree TODO Default value: -1.
+  //  * @param rivetCompatible Set to true if the written file has to be Rivet compatible. Note that Rivet only accepts
+  //  * bi-filtrations. Default value: false.
+  //  * @param ignoreLastGenerators Set to true, if the generators with last dimension in the list should be ignored
+  //  * (maximal dimension by default, minimal dimension if `reverse` is true). Default value: false.
+  //  * @param stripComments Set to true, if no comment should be written in the file (comments are lines starting with `#`
+  //  * and which are ignored when read). Default value: false.
+  //  * @param reverse Set to true if the generators should be written in increasing order of dimension instead of
+  //  * decreasing. Default value: false.
+  //  */
+  // friend void write_complex_to_scc_file(const std::string& outFilePath, const Multi_parameter_filtered_complex& complex,
+  //                                      int degree = -1, bool rivetCompatible = false, bool ignoreLastGenerators = false,
+  //                                      bool stripComments = false, bool reverse = false) {
+  //   using Gudhi::multi_persistence::write_complex_to_scc_file;
+
+  //   if (complex.is_ordered_by_dimension()) {
+  //     write_complex_to_scc_file(outFilePath, complex, degree, rivetCompatible, ignoreLastGenerators,
+  //                                                 stripComments, reverse);
+  //   } else {
+  //     write_complex_to_scc_file(outFilePath, build_permuted_complex(complex).first, degree,
+  //                                                 rivetCompatible, ignoreLastGenerators, stripComments, reverse);
+  //   }
+  // };
 
   /**
    * @brief Equality operator.

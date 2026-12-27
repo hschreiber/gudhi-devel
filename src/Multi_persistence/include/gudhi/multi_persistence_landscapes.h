@@ -37,6 +37,7 @@
 #include <gudhi/Multi_persistence/Summand.h>
 #include <gudhi/Multi_persistence/summand_helpers.h>
 #include <gudhi/Multi_persistence/utils.h>
+#include <gudhi/Slicer.h>
 
 namespace Gudhi {
 namespace multi_persistence {
@@ -184,7 +185,7 @@ inline void _set_module_landscape_pixel(
   }
   for (std::size_t index = 0; index < ks.size(); ++index) {
     const auto k = static_cast<std::size_t>(ks[index]);
-    images[index * planeSize + pixel] = k < top.size() ? top[k] : SignedT(0);
+    images[(index * planeSize) + pixel] = k < top.size() ? top[k] : SignedT(0);
   }
 }
 
@@ -195,7 +196,7 @@ inline void _set_module_landscape_pixel(
  *
  * @brief TODO
  *
- * @tparam Slicer Either @ref Slicer or @ref Thread_safe_slicer class with any valid template combination.
+ * @tparam Slicer @ref Slicer class with any valid template combination.
  * @tparam GridAxisRange Range with size() and operator[] method returning a value convertible into
  * @ref Slicer::value_type.
  * @tparam DirectionRange Range with size() and operator[] method returning a value convertible into
@@ -295,8 +296,7 @@ inline std::vector<double> compute_slicer_landscapes_on_grid(Slicer& mainSlicer,
     auto run = [&] {
       tbb::parallel_for(tbb::blocked_range<std::size_t>(0, numberOfLines, grainSize), [&](const auto& range) {
         tbb::this_task_arena::isolate([&] {
-          auto s = mainSlicer.weak_copy();
-          compute_value_in_line_range(s, range.begin(), range.end());
+          compute_value_in_line_range(Slicer(mainSlicer), range.begin(), range.end());
         });
       });
     };
@@ -359,10 +359,10 @@ inline std::vector<maybe_make_signed_t<T>> compute_set_of_module_landscapes(
   const U step_y = (box.get_upper_corner()[1] - box.get_lower_corner()[1]) / static_cast<U>(ny);
   auto set_pixel = [&](std::size_t pixel, std::vector<SignedT>& top) {
     const auto row = pixel / ny;
-    const auto column = pixel - row * ny;
+    const auto column = pixel - (row * ny);
     const std::array<U, 2> x{
-        box.get_lower_corner()[0] + step_x * static_cast<U>(row),
-        box.get_lower_corner()[1] + step_y * static_cast<U>(column),
+        box.get_lower_corner()[0] + (step_x * static_cast<U>(row)),
+        box.get_lower_corner()[1] + (step_y * static_cast<U>(column)),
     };
     detail::_set_module_landscape_pixel(images, pixel, planeSize, summands, x, ks, top);
   };
@@ -421,7 +421,7 @@ inline std::vector<maybe_make_signed_t<T>> compute_set_of_module_landscapes(cons
 
   auto set_pixel = [&](std::size_t pixel, std::vector<SignedT>& top) {
     const auto row = pixel / ny;
-    const auto column = pixel - row * ny;
+    const auto column = pixel - (row * ny);
     const std::array<GridT, 2> x{grid[0][row], grid[1][column]};
     detail::_set_module_landscape_pixel(images, pixel, planeSize, summands, x, ks, top);
   };
