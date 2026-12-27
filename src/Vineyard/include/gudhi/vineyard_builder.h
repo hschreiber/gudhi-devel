@@ -44,11 +44,15 @@ namespace vineyard {
 template <typename T, typename Dimension>
 class Vine {
  public:
+  // TODO: This version stores all pair at each layer explicitly. That is meaningful as long as the vineyard is
+  // computed from the filtration values which varies for every point at each step. But in the case with very low
+  // value variation (e.g. the by-index-swap), it is very wasteful. It would be good to have another version where
+  // only variations are stored instead for that usecase.
   using Coordinate = std::array<T, 2>;                  /**< Vine coordinate type. Array of 2 elements. */
   using Coordinate_container = std::vector<Coordinate>; /**< Vector of Coordinate. */
 
   /**
-   * @brief Constructs an vine of given dimension.
+   * @brief Constructs a vine of given dimension.
    *
    * @param dim Dimension of the vine.
    * @param numberOfUpdates Completely optional. Predicted length of the vine to preallocate memory for it.
@@ -72,7 +76,7 @@ class Vine {
   }
 
   /**
-   * @brief Returns the death/birth pair container.
+   * @brief Returns the birth/death pair container.
    */
   const Coordinate_container& get_pairs() const { return coordinates_; }
 
@@ -94,10 +98,13 @@ class Vine {
   }
 
   /**
-   * @brief Basic unequality operator
+   * @brief Basic inequality operator
    */
   friend bool operator!=(const Vine& v1, const Vine& v2) { return !(v1 == v2); }
 
+  /**
+   * @brief Outstream operator.
+   */
   friend std::ostream& operator<<(std::ostream& stream, const Vine& vine)
   {
     stream << "[" << vine.dim_ << "] ";
@@ -132,10 +139,25 @@ class Vine {
  * @brief Class building and storing a vineyard from given filtered complex and filtration updates. If desired, also
  * stores the representative cycles from the latest step (all or just particular dimension).
  *
- * @details After constructing the class with the desired options, the vineyard is build by first calling
- * @ref Vineyard_builder::initialize to build the first barcode. The remaining of the vines are then computed by
- * calling @ref Vineyard_builder::update in the right order with the new filtration values. Once all updates done,
- * the completed vineyard can be retrieved with @ref Vineyard_builder::get_current_vineyard.
+ * @details The underlying complex is given once, at initialization, and stays the same afterwards. The vineyard can
+ * then be built in one of two ways.
+ *
+ * - With filtration values: call
+ * @ref Vineyard_builder::initialize(const BoundaryRange&,const DimensionRange&,const FiltrationRange&,int,bool)
+ * "initialize" with one value per cell, then
+ * @ref Vineyard_builder::update(const FiltrationRange&) "update" with each new set of values. The swaps are deduced
+ * automatically, each call adds a layer to the vineyard and the stored points are (birth value, death value).
+ * - Swap by swap: call
+ * @ref Vineyard_builder::initialize(const BoundaryRange&,const DimensionRange&,F&&,int,bool) "initialize" with a
+ * comparator describing the filtration order, then @ref Vineyard_builder::update(I,bool) "update" with the position
+ * of each swap. A layer is added only if its `store` argument is set to true, and the stored points are
+ * (birth cell, death cell), given as indices in the initial boundary matrix.
+ *
+ * The two ways should not be mixed, as the vineyard would then contain both filtration values and cell indices.
+ *
+ * The vineyard can be retrieved at any point with @ref Vineyard_builder::get_current_vineyard. If enabled at
+ * construction, the representative cycles of the latest stored layer are given by
+ * @ref Vineyard_builder::get_latest_representative_cycles.
  *
  * @ingroup vineyard
  *
@@ -179,9 +201,9 @@ class Vineyard_builder {
    *
    * @param storeRepCycles If true, @ref get_latest_representative_cycles will not throw and representative cycles will
    * be stored depending on the next argument `repCyclesDim`.
-   * @param repCyclesDim Ignored if @p storeRepCycles is false. If set with a positive integer, only representative
-   * cycles of this dimension are stored. If unset (i.e. set with default value), all cycles are stored. If set with
-   * any other value, nothing is stored.
+   * @param repCyclesDim Ignored if @p storeRepCycles is false. If set with a positive integer (0 included), only
+   * representative cycles of this dimension are stored. If unset (i.e. set with default value), all cycles are stored.
+   * If set with any other value, nothing is stored.
    */
   Vineyard_builder(bool storeRepCycles = false, Dimension repCyclesDim = Base::nullDimension) {
     if (storeRepCycles) {
@@ -195,7 +217,7 @@ class Vineyard_builder {
    * cycle computed before will be cleared and replaced.
    *
    * @tparam BoundaryRange Range of ranges of integers. Has to implement a `size` method and an `operator[]` with
-   * a another nested `operator[]`.
+   * another nested `operator[]`.
    * @tparam DimensionRange Range of integers. Has to implement a `operator[]` method.
    * @tparam FiltrationRange Range of arithmetic values or at least of values with an `operator<`. Has to implement a
    * `operator[]` method.
@@ -208,6 +230,8 @@ class Vineyard_builder {
    * Note that the filtration is assumed to be a 1-parameter filtration.
    * @param numberOfUpdates Optional. Predicted number of updates after this initialization, to preallocate memory for
    * the vines. Default value: 0.
+   * @param storeLastPersDim If false, the cells with maximal dimension \f$ d \f$ are only used to compute the
+   * vines of dimension \f$ d - 1 \f$, so the ones of dimension \f$ d \f$ are not stored. Default: true.
    */
   template <class BoundaryRange, class DimensionRange, class FiltrationRange,
             class = std::enable_if_t<Gudhi::persistence_matrix::RangeTraits<FiltrationRange>::has_size> >
@@ -217,7 +241,7 @@ class Vineyard_builder {
     maxDimToStore_ = 0;
     for (std::size_t i = 0; i < boundaryMatrix.size(); ++i) maxDimToStore_ = std::max(maxDimToStore_, dimensions[i]);
     GUDHI_CHECK(boundaryMatrix.size() == 0 || storeLastPersDim || maxDimToStore_ > 0,
-                std::invalid_argument("Cannot not store max dimension bars when max dimension is 0."));
+                std::invalid_argument("Cannot store max dimension bars when max dimension is 0."));
     if (!storeLastPersDim) --maxDimToStore_;
     _initialize_stored_vineyard(
         numberOfUpdates, [&](auto b) -> T { return filtrationValues[b]; },
@@ -232,9 +256,9 @@ class Vineyard_builder {
    * instead.
    * 
    * @tparam BoundaryRange Range of ranges of integers. Has to implement a `size` method and an `operator[]` with
-   * a another nested `operator[]`.
+   * another nested `operator[]`.
    * @tparam DimensionRange Range of integers. Has to implement a `operator[]` method.
-   * @tparam F Method taking to integer values and returning a boolean.
+   * @tparam F Method taking two integer values and returning a boolean.
    * @param boundaryMatrix Boundary container of the filtered complex. The container does not need to be ordered, but
    * the boundaries have to be represented by the indices of their faces in the container.
    * @param dimensions Dimension container of cells in the complex. A value at index \f$ i \f$ has to correspond to the
@@ -243,9 +267,11 @@ class Vineyard_builder {
    * the cell at index \f$ i \f$ in the boundary matrix should appear in the filtration strictly before the cell
    * at index \f$ j \f$. Note that the stored filtration will first be sorted by dimension, so there is no particular
    * need to distinguish two cells with same filtration value: the order induced by this parameter has to be total
-   * for filtration values, but not for the cells them-selves.
+   * for filtration values, but not for the cells themselves.
    * @param numberOfUpdates Optional. Predicted number of updates after this initialization, to preallocate memory for
    * the vines. Default value: 0.
+   * @param storeLastPersDim If false, the cells with maximal dimension \f$ d \f$ are only used to compute the
+   * vines of dimension \f$ d - 1 \f$, so the ones of dimension \f$ d \f$ are not stored. Default: true.
    */
   template <class BoundaryRange, class DimensionRange, class F,
             class = std::enable_if_t<!Gudhi::persistence_matrix::RangeTraits<F>::has_size> >
@@ -255,7 +281,7 @@ class Vineyard_builder {
     maxDimToStore_ = 0;
     for (std::size_t i = 0; i < boundaryMatrix.size(); ++i) maxDimToStore_ = std::max(maxDimToStore_, dimensions[i]);
     GUDHI_CHECK(boundaryMatrix.size() == 0 || storeLastPersDim || maxDimToStore_ > 0,
-                std::invalid_argument("Cannot not store max dimension bars when max dimension is 0."));
+                std::invalid_argument("Cannot store max dimension bars when max dimension is 0."));
     if (!storeLastPersDim) --maxDimToStore_;
     _initialize_stored_vineyard(
         numberOfUpdates, [&](auto b) -> T { return b; },
@@ -265,8 +291,8 @@ class Vineyard_builder {
 
   /**
    * @brief Extends the vines with the barcode from the new given filtration values. The underlying complex is assumed
-   * to be the same than at initialization. Is meant to be used with
-   * @ref initialize(const BoundaryRange&,const DimensionRange&,const FiltrationRange&,int).
+   * to be the same as at initialization. Is meant to be used with
+   * @ref initialize(const BoundaryRange&,const DimensionRange&,const FiltrationRange&,int,bool).
    *
    * Note that this method only samples point on the real vineyard depending on the filtrations given at each call.
    * As there are several ways to go from one point to another, if the chosen path should correspond as much as
@@ -292,14 +318,18 @@ class Vineyard_builder {
 
   /**
    * @brief Extends the vines with the barcode generated by the swap of the cell of given filtration index and the
-   * cell coming just after in the filtration. The new filtration after the swap has to be a valid filtration,
-   * otherwise the behaviour is undefined. Different from @ref update(const FiltrationRange&), the barcode is
-   * represented by the indices of the cells in the complex at initialization, not their filtration values.
-   * Is meant to be used with @ref initialize(const BoundaryRange&,const DimensionRange&,F&&,int).
+   * cell coming just after in the filtration (see @ref get_current_order). The new filtration after the swap has
+   * to be a valid filtration, otherwise the behaviour is undefined. Different from @ref update(const FiltrationRange&),
+   * the barcode is represented by the indices of the cells in the complex at initialization, not their filtration
+   * values.
+   *
+   * @pre The first barcode has to have been initialized with
+   * @ref initialize(const BoundaryRange&,const DimensionRange&,F&&,int,bool).
    * 
    * @tparam I Integer type.
    * @param i Position in the filtration (not in the complex) of the cell to swap with the cell just after it in
-   * the filtration.
+   * the filtration. If necessary, use the inverse map of @ref get_current_order to map the complex index of the
+   * cell to its position in the current filtration.
    * @param store If false, the new obtained barcode is not stored in the vineyard, only the current state is updated.
    */
   template <typename I, class = std::enable_if_t<std::is_integral_v<I> > >
@@ -313,6 +343,15 @@ class Vineyard_builder {
   }
 
   /**
+   * @brief Returns the permutation map representing the current filtration order. That is `get_current_order()[i]`
+   * will return the index in the initializing complex of the \f$ i^{th} \f$ cell in the discretized filtration. Just
+   * note that the cells are first ordered by dimension and then by filtration value for technical reasons (this does
+   * not impact the barcode), so what is meant by "discretized filtration" corresponds to the latter order, not
+   * the "real" filtration order.
+   */
+  const typename Base::Permutation& get_current_order() const { return base_.get_current_order(); }
+
+  /**
    * @brief Returns the vineyard in its current state.
    */
   const Vineyard& get_current_vineyard() const { return vineyard_; }
@@ -322,12 +361,15 @@ class Vineyard_builder {
    */
   const std::vector<Index>& get_number_of_vines_by_dimension() const { return numberOfBars_; }
 
+  /**
+   * @brief Returns the recorded filtration size. If 0, the vineyard is considered uninitialized.
+   */
   std::size_t get_filtration_size() const {
     return base_.get_current_order().size();
   }
 
   /**
-   * @brief Returns the representative cycles of the barcode of the last update.
+   * @brief Returns the representative cycles of the barcode of the last recorded update.
    *
    * A cycle is represented as a tuple of three values: the cycle it-self (range of indices of the cells), the
    * dimension of the cycle and the bar/vine index the cycle corresponds to. In this order.
@@ -339,6 +381,9 @@ class Vineyard_builder {
     throw std::invalid_argument("Representative cycles were not stored.");
   }
 
+  /**
+   * @brief Returns the value of the `flat` template.
+   */
   static constexpr bool has_flat_vineyard() { return flat; }
 
  private:

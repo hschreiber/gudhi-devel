@@ -51,6 +51,11 @@ struct Vineyard_matrix_options : Gudhi::persistence_matrix::Default_options<colu
   using Index = I;
 
   static const bool is_of_boundary_type = is_RU;
+  // TODO: I choose position before giving the possibility to do a "swap by swap" vineyard as it looked easier
+  // but now that the user can say "I want to swap this position", it could be better to let him say
+  // "I want to swap this cell" so that he does not have to think about the internal order. Then using
+  // "Gudhi::persistence_matrix::Column_indexation_types::IDENTIFIER" is probably the better option (just note that
+  // everything needs to be readapted then...)
   static const Gudhi::persistence_matrix::Column_indexation_types column_indexation_type =
       Gudhi::persistence_matrix::Column_indexation_types::POSITION;
   static const bool has_column_pairings = true;
@@ -115,7 +120,7 @@ class Vineyard_base {
    * @brief Constructor initializing the first barcode.
    *
    * @tparam BoundaryRange Range of ranges of integers. Has to implement a `size` method and an `operator[]` with
-   * a another nested `operator[]`.
+   * another nested `operator[]`.
    * @tparam DimensionRange Range of integers. Has to implement a `operator[]` method.
    * @tparam FiltrationRange Range of arithmetic values or at least of values with an `operator<`. Has to implement a
    * `operator[]` and a size() method.
@@ -158,9 +163,9 @@ class Vineyard_base {
    * @brief Constructor initializing the first barcode.
    * 
    * @tparam BoundaryRange Range of ranges of integers. Has to implement a `size` method and an `operator[]` with
-   * a another nested `operator[]`.
+   * another nested `operator[]`.
    * @tparam DimensionRange Range of integers. Has to implement a `operator[]` method.
-   * @tparam F Method taking to integer values and returning a boolean.
+   * @tparam F Method taking two integer values and returning a boolean.
    * @param boundaryMatrix Boundary container of the filtered complex. The container does not need to be ordered, but
    * the boundaries have to be represented by the indices of their faces in the container.
    * @param dimensions Dimension container of cells in the complex. A value at index \f$ i \f$ has to correspond to the
@@ -169,7 +174,7 @@ class Vineyard_base {
    * the cell at index \f$ i \f$ in the boundary matrix should appear in the filtration strictly before the cell
    * at index \f$ j \f$. Note that the stored filtration will first be sorted by dimension, so there is no particular
    * need to distinguish two cells with same filtration value: the order induced by this parameter has to be total
-   * for filtration values, but not for the cells them-selves.
+   * for filtration values, but not for the cells themselves.
    */
   template <class BoundaryRange, class DimensionRange, class F,
             class = std::enable_if_t<!Gudhi::persistence_matrix::RangeTraits<F>::has_size> >
@@ -197,7 +202,7 @@ class Vineyard_base {
    * @brief Initializes the first barcode by recomputing it from scratch.
    *
    * @tparam BoundaryRange Range of ranges of integers. Has to implement a `size` method and an `operator[]` with
-   * a another nested `operator[]`.
+   * another nested `operator[]`.
    * @tparam DimensionRange Range of integers. Has to implement a `operator[]` method.
    * @tparam FiltrationRange Range of arithmetic values or at least of values with an `operator<`. Has to implement a
    * `operator[]` method.
@@ -231,9 +236,9 @@ class Vineyard_base {
    * @brief Initializes the first barcode by recomputing it from scratch.
    * 
    * @tparam BoundaryRange Range of ranges of integers. Has to implement a `size` method and an `operator[]` with
-   * a another nested `operator[]`.
+   * another nested `operator[]`.
    * @tparam DimensionRange Range of integers. Has to implement a `operator[]` method.
-   * @tparam F Method taking to integer values and returning a boolean.
+   * @tparam F Method taking two integer values and returning a boolean.
    * @param boundaryMatrix Boundary container of the filtered complex. The container does not need to be ordered, but
    * the boundaries have to be represented by the indices of their faces in the container.
    * @param dimensions Dimension container of cells in the complex. A value at index \f$ i \f$ has to correspond to the
@@ -242,7 +247,7 @@ class Vineyard_base {
    * the cell at index \f$ i \f$ in the boundary matrix should appear in the filtration strictly before the cell
    * at index \f$ j \f$. Note that the stored filtration will first be sorted by dimension, so there is no particular
    * need to distinguish two cells with same filtration value: the order induced by this parameter has to be total
-   * for filtration values, but not for the cells them-selves.
+   * for filtration values, but not for the cells themselves.
    */
   template <class BoundaryRange, class DimensionRange, class F,
             class = std::enable_if_t<!Gudhi::persistence_matrix::RangeTraits<F>::has_size> >
@@ -259,7 +264,7 @@ class Vineyard_base {
 
   /**
    * @brief Updates the stored barcode with the new given filtration values. The underlying complex is assumed to be
-   * the same than at initialization.
+   * the same as at initialization.
    *
    * The update is done with vine swaps, which not only will be more performant than recomputing from scratch
    * (if the new filtration is close enough to the previous one, i.e. there are not too many swaps), but
@@ -325,13 +330,15 @@ class Vineyard_base {
    * @brief Returns the permutation map representing the current filtration order. That is `get_current_order()[i]`
    * will return the index in the initializing complex of the \f$ i^{th} \f$ cell in the discretized filtration. Just
    * note that the cells are first ordered by dimension and then by filtration value for technical reasons (this does
-   * not impact the barcode), so what is meant by "discretized filtration" does correspond to the latter order, not
+   * not impact the barcode), so what is meant by "discretized filtration" corresponds to the latter order, not
    * the "real" filtration order.
    */
   const Permutation& get_current_order() const { return order_; }
 
   /**
-   * @brief Returns the current barcode in the form of a read only random access range with it's usual methods.
+   * @brief Returns the current barcode in the form of a read only random access range with its usual methods.
+   * Each element in the range is a @ref Bar, so more precisely a @ref Gudhi::persistence_matrix::Persistence_interval
+   * with template parameters < @ref Dimension, @ref Index >.
    */
   auto get_current_barcode() {
     const auto& barcode = matrix_.get_current_barcode();
@@ -342,7 +349,7 @@ class Vineyard_base {
 
   /**
    * @brief Returns the representative cycles of the current barcode in the form of a read only random access range
-   * with it's usual methods. A cycle is represented by the indices in the initializing complex of the cells composing
+   * with its usual methods. A cycle is represented by the indices in the initializing complex of the cells composing
    * it. Note that no particular order for the cycles is guaranteed.
    * If only few particular cycles are needed, or the correspondence between bar and cycle, it is recommended to use
    * @ref get_current_representative_cycle instead.
@@ -382,7 +389,7 @@ class Vineyard_base {
 
   /**
    * @brief Returns the representative cycle of the given bar in the form of a read only random access range
-   * with it's usual methods. A cycle is represented by the indices in the initializing complex of the cells composing
+   * with its usual methods. A cycle is represented by the indices in the initializing complex of the cells composing
    * it.
    *
    * @param barcodeIndex Index in the barcode returned by @ref get_current_barcode of the bar.

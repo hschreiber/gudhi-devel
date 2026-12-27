@@ -54,28 +54,28 @@ inline Index assign_keys_(FilteredComplex& complex, Index start, Dimension maxDi
 /**
  * @ingroup vineyard
  *
- * @brief Builds a boundary matrix from the given matrix.
+ * @brief Builds a boundary matrix from the given filtered complex (e.g. a @ref Gudhi::Simplex_tree or a
+ * @ref Gudhi::cubical_complex::Bitmap_cubical_complex).
  *
- * @tparam FilteredComplex Complex type with following methods (see @ref FilteredComplex or @ref Gudhi::Simplex_tree
- * for method description): complex_simplex_range, skeleton_simplex_range, key, assign_key, dimension, filtration
- * and boundary_simplex_range. And the following types: Filtration_value and Simplex_key.
+ * @tparam FilteredComplex Complex type with following methods (see @ref FilteredComplex for method description):
+ * complex_simplex_range, skeleton_simplex_range, key, assign_key, dimension, filtration and boundary_simplex_range.
+ * And the following types: Filtration_value and Simplex_key.
  * @tparam Filtration_value Filtration value type for the boundary matrix. `FilteredComplex::Filtration_value` has
- * to be convertible into it. Default value: FilteredComplex::Filtration_value.
+ * to be convertible into it.
  * @tparam Index Index type for the boundary matrix. Has to be an integer type and big enough to count all cells in
- * the complex. Default value: FilteredComplex::Simplex_key.
+ * the complex.
  * @tparam Dimension Dimension type. Has to be an integer type.
- * @param[in] complex Complex to convert.
+ * @param[in] complex Complex to convert. Its key values will be overwritten.
  * @param[out] boundaries Container for the boundaries. If not empty, the elements are not erased and the new
  * boundaries are added at the end.
  * @param[out] dimensions Container for the dimensions. If not empty, the elements are not erased and the new
- * dimensions are added at the end. Has to have the same size than @p boundaries as the indices should correspond.
+ * dimensions are added at the end. Has to have the same size as @p boundaries as the indices should correspond.
  * @param[out] filtrationValues Container for the filtration values. If not empty, the elements are not erased and
- * the new values are added at the end. Has to have the same size than @p boundaries as the indices should correspond.
+ * the new values are added at the end. Has to have the same size as @p boundaries as the indices should correspond.
  * @param maxDimension Maximal dimension to take into account: all cells of dimension strictly higher are ignored.
  * Default: `std::numeric_limits<Dimension>::max()`.
  */
-template <class FilteredComplex, typename Filtration_value = typename FilteredComplex::Filtration_value,
-          typename Index = typename FilteredComplex::Simplex_key, typename Dimension = int>
+template <class FilteredComplex, typename Filtration_value, typename Index, typename Dimension>
 inline void build_boundary_matrix_from_complex(FilteredComplex& complex, std::vector<std::vector<Index> >& boundaries,
                                                std::vector<Dimension>& dimensions,
                                                std::vector<Filtration_value>& filtrationValues,
@@ -109,24 +109,23 @@ inline void build_boundary_matrix_from_complex(FilteredComplex& complex, std::ve
 /**
  * @ingroup vineyard
  *
- * @brief Same method than @ref build_boundary_matrix_from_complex(FilteredComplex&, std::vector<std::vector<Index> >&,
- * std::vector<Dimension>&, std::vector<Filtration_value>&), but only the filtration values are computed. The order of
- * the filtration values are the same than if computed with the other version. Usefull if one already called the other
+ * @brief Does the same as the other same named method, but only the filtration values are computed. The order of
+ * the filtration values are the same as if computed with the other version. Useful if one already called the other
  * version and then only modified the filtration values of the complex and therefore don't need to recompute the
  * boundaries.
  *
- * @tparam FilteredComplex Complex type with following methods (see @ref FilteredComplex or @ref Gudhi::Simplex_tree
- * for method description): complex_simplex_range, skeleton_simplex_range, key, assign_key, dimension, filtration
- * and boundary_simplex_range. And the following types: Filtration_value and Simplex_key.
+ * @tparam FilteredComplex Complex type with following methods (see @ref FilteredComplex for method description):
+ * complex_simplex_range, skeleton_simplex_range, key, assign_key, dimension, filtration and boundary_simplex_range.
+ * And the following types: Filtration_value and Simplex_key.
  * @tparam Filtration_value Filtration value type for the boundary matrix. `FilteredComplex::Filtration_value` has
- * to be convertible into it. Default value: FilteredComplex::Filtration_value.
- * @param[in] complex Complex to convert.
+ * to be convertible into it.
+ * @param[in] complex Complex to convert. Its key values will be overwritten.
  * @param[out] filtrationValues Container for the filtration values. If not empty, the elements are not erased and
  * the new values are added at the end.
  * @param maxDimension Maximal dimension to take into account: all cells of dimension strictly higher are ignored.
  * Default: `std::numeric_limits<int>::max()`.
  */
-template <class FilteredComplex, typename Filtration_value = typename FilteredComplex::Filtration_value>
+template <class FilteredComplex, typename Filtration_value>
 inline void build_boundary_matrix_from_complex(FilteredComplex& complex,
                                                std::vector<Filtration_value>& filtrationValues,
                                                int maxDimension = std::numeric_limits<int>::max()) {
