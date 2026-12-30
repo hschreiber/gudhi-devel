@@ -24,20 +24,11 @@
 #ifndef GUDHI_MP_SLICER_HELPERS_H_
 #define GUDHI_MP_SLICER_HELPERS_H_
 
-// #include <memory>
 #include <utility>
 #include <algorithm>
 #include <cstddef>
-// #include <numeric>
-// #include <ostream>
-// #include <fstream>
-// #include <iostream>
-// #include <stdexcept>
-// #include <string>
 #include <type_traits>
 #include <vector>
-// #include <limits>
-// #include <iomanip>
 
 #ifdef GUDHI_USE_TBB
 #include <oneapi/tbb/enumerable_thread_specific.h>
@@ -58,76 +49,6 @@
 
 namespace Gudhi {
 namespace multi_persistence {
-
-// /**
-//  * @ingroup multi_persistence
-//  *
-//  * @brief Builds a slicer for the scc format file given. Assumes that every index appearing in a boundary in the file
-//  * corresponds to a real line in the file (for example, the lowest dimension has always empty boundaries).
-//  * See @ref Slicer::write_slicer_to_scc_file "write_slicer_to_scc_file" to write a slicer into a scc format file.
-//  *
-//  * @tparam Slicer The @ref Slicer class with any valid template combination.
-//  * @param inFilePath Path to scc file.
-//  * @param isRivetCompatible Set to true if the file is written such that Rivet can read it. See TODO ref.
-//  * Default value: false.
-//  * @param isReversed Set to true if the cells in the file are written in increasing dimension order instead of
-//  * the standard decreasing order. Default value: false.
-//  * @param shiftDimensions Indicates if there is a shift in the dimension written in the file: if the value is 0, it
-//  * means that the smallest dimension is 0, if the value is positive, the smallest dimension is assumed to be
-//  * `shiftDimensions` instead of 0, and if the value is negative, the `abs(shiftDimensions)` smallest dimensions in
-//  * the file are ignored and the smallest remaining dimension is interpreted as 0. Default value: 0.
-//  */
-// template <class Slicer>
-// inline Slicer build_slicer_from_scc_file(const std::string& inFilePath, bool isRivetCompatible = false,
-//                                          bool isReversed = false, int shiftDimensions = 0) {
-//   auto cpx = build_complex_from_scc_file<typename Slicer::Filtration_value, typename Slicer::Index,
-//                                          typename Slicer::Dimension>(inFilePath, isRivetCompatible, isReversed,
-//                                                                      shiftDimensions);
-//   return Slicer(std::move(cpx));
-// }
-
-// /**
-//  * @ingroup multi_persistence
-//  *
-//  * @brief Builds a slicer from the given bitmap. The bitmap here is a grid where each node contains a 1-critical
-//  * filtration value, which will be interpreted as a vertex in a cubical complex. The filtration values of the higher
-//  * dimensional cells are deduced by taking at each parameter the maximal value of its facets at this parameter.
-//  *
-//  * Note that for the bitmap to represent a valid multi-parameter filtration, all filtration values have to have the
-//  * same number of parameters. The behaviour is undefined otherwise.
-//  *
-//  * @tparam Slicer The @ref Slicer class with any valid template combination.
-//  * @param vertexValues Bitmap with 1-critical filtration values. Represented as a single vector, the next input
-//  * parameter @p shape indicates the shape of the real bitmap.
-//  * @param shape Shape of the bitmap. E.g., if @p shape is \f$ {3, 4} \f$, then the bitmap is a \f$ (4 x 3) \f$ grid
-//  * with four lines and three columns. The vector @p vertexValues should then contain 12 elements: the three first
-//  * elements will be read as the first line, the three next elements as the second line etc. until having 4 lines.
-//  */
-// template <class Slicer>
-// inline Slicer build_slicer_from_bitmap(const std::vector<typename Slicer::Filtration_value>& vertexValues,
-//                                        const std::vector<unsigned int>& shape) {
-//   auto cpx =
-//       build_complex_from_bitmap<typename Slicer::Filtration_value, typename Slicer::Index, typename Slicer::Dimension>(
-//           vertexValues, shape);
-//   return Slicer(std::move(cpx));
-// }
-
-// /**
-//  * @ingroup multi_persistence
-//  *
-//  * @brief Builds a slicer from the given simplex tree. The inner complex will be ordered by dimension.
-//  *
-//  * @tparam Slicer The @ref Slicer class with any valid template combination.
-//  * @tparam SimplexTreeOptions Class following the @ref SimplexTreeOptions concept such that
-//  * @ref SimplexTreeOptions::Filtration_value follows the @ref MultiFiltrationValue concept.
-//  * @param simplexTree Simplex tree to convert.
-//  */
-// template <class Slicer, class SimplexTreeOptions>
-// inline Slicer build_slicer_from_simplex_tree(Simplex_tree<SimplexTreeOptions>& simplexTree) {
-//   auto cpx = build_complex_from_simplex_tree<typename Slicer::Filtration_value, SimplexTreeOptions,
-//                                              typename Slicer::Index, typename Slicer::Dimension>(simplexTree);
-//   return Slicer(std::move(cpx));
-// }
 
 namespace detail {
 

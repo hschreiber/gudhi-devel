@@ -816,6 +816,7 @@ class Point {
    * @return End position of the serialization in the buffer.
    */
   friend char *serialize_value_to_char_buffer(const Point &value, char *start) {
+    using Gudhi::serialize_value_to_char_buffer;
     return serialize_value_to_char_buffer(value.coordinates_, start);
   }
 
@@ -827,6 +828,7 @@ class Point {
    * @return End position of the serialization in the buffer.
    */
   friend const char *deserialize_value_from_char_buffer(Point &value, const char *start) {
+    using Gudhi::deserialize_value_from_char_buffer;
     return deserialize_value_from_char_buffer(value.coordinates_, start);
   }
 
@@ -834,6 +836,7 @@ class Point {
    * @brief Returns the serialization size of the given point.
    */
   friend std::size_t get_serialization_size_of(const Point &value) {
+    using Gudhi::get_serialization_size_of;
     return get_serialization_size_of(value.coordinates_);
   }
 

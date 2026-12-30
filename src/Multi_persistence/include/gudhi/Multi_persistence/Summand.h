@@ -457,6 +457,8 @@ class Summand {
    * @return End position of the serialization in the buffer.
    */
   friend char *serialize_value_to_char_buffer(const Summand &value, char *start) {
+    using Gudhi::serialize_value_to_char_buffer;
+
     char *curr = start;
     curr = serialize_value_to_char_buffer(value.dimension_, curr);
     curr = serialize_value_to_char_buffer(value.birthCorners_, curr);
@@ -472,6 +474,8 @@ class Summand {
    * @return End position of the serialization in the buffer.
    */
   friend const char *deserialize_value_from_char_buffer(Summand &value, const char *start) {
+    using Gudhi::deserialize_value_from_char_buffer;
+
     const char *curr = start;
     curr = deserialize_value_from_char_buffer(value.dimension_, curr);
     curr = deserialize_value_from_char_buffer(value.birthCorners_, curr);
@@ -483,6 +487,8 @@ class Summand {
    * @brief Returns the serialization size of the given summand.
    */
   friend std::size_t get_serialization_size_of(const Summand &value) {
+    using Gudhi::get_serialization_size_of;
+
     std::size_t size = get_serialization_size_of(value.dimension_);
     size += get_serialization_size_of(value.birthCorners_);
     size += get_serialization_size_of(value.deathCorners_);

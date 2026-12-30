@@ -260,6 +260,8 @@ class Box {
    * @return End position of the serialization in the buffer.
    */
   friend char *serialize_value_to_char_buffer(const Box &value, char *start) {
+    using Gudhi::serialize_value_to_char_buffer;
+
     char *curr = start;
     curr = serialize_value_to_char_buffer(value.lowerCorner_, curr);
     curr = serialize_value_to_char_buffer(value.upperCorner_, curr);
@@ -274,6 +276,8 @@ class Box {
    * @return End position of the serialization in the buffer.
    */
   friend const char *deserialize_value_from_char_buffer(Box &value, const char *start) {
+    using Gudhi::deserialize_value_from_char_buffer;
+
     const char *curr = start;
     curr = deserialize_value_from_char_buffer(value.lowerCorner_, curr);
     curr = deserialize_value_from_char_buffer(value.upperCorner_, curr);
@@ -284,6 +288,8 @@ class Box {
    * @brief Returns the serialization size of the given box.
    */
   friend std::size_t get_serialization_size_of(const Box &value) {
+    using Gudhi::get_serialization_size_of;
+
     std::size_t size = 0;
     // both corners have same length and same value type
     size += get_serialization_size_of(value.lowerCorner_) * 2;

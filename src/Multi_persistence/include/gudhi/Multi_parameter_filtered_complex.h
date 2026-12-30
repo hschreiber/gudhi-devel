@@ -625,6 +625,8 @@ class Multi_parameter_filtered_complex
    * @return End position of the serialization in the buffer.
    */
   friend char* serialize_value_to_char_buffer(const Multi_parameter_filtered_complex& value, char* start) {
+    using Gudhi::serialize_value_to_char_buffer;
+
     char* curr = start;
     curr = serialize_value_to_char_buffer(value.boundaries_, curr);
     curr = serialize_value_to_char_buffer(value.dimensions_, curr);
@@ -642,6 +644,8 @@ class Multi_parameter_filtered_complex
    * @return End position of the serialization in the buffer.
    */
   friend const char* deserialize_value_from_char_buffer(Multi_parameter_filtered_complex& value, const char* start) {
+    using Gudhi::deserialize_value_from_char_buffer;
+
     const char* curr = start;
     curr = deserialize_value_from_char_buffer(value.boundaries_, curr);
     curr = deserialize_value_from_char_buffer(value.dimensions_, curr);
@@ -655,6 +659,8 @@ class Multi_parameter_filtered_complex
    * @brief Returns the serialization size of the given summand.
    */
   friend std::size_t get_serialization_size_of(const Multi_parameter_filtered_complex& value) {
+    using Gudhi::get_serialization_size_of;
+
     std::size_t size = get_serialization_size_of(value.boundaries_);
     size += get_serialization_size_of(value.dimensions_);
     size += get_serialization_size_of(value.filtrationValues_);
