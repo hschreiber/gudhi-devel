@@ -69,8 +69,10 @@ BOOST_AUTO_TEST_CASE(tensor_constructors_and_access) {
   Tensor<int> t3(data2, std::initializer_list<int>{2, 3});
   BOOST_CHECK_EQUAL(t3.extent(1), 3);
 
+#ifdef GUDHI_DEBUG
   BOOST_CHECK_THROW(t.extent(3), std::out_of_range);
   BOOST_CHECK_THROW(t.stride(3), std::out_of_range);
+#endif
 }
 
 BOOST_AUTO_TEST_CASE(tensor_swap) {

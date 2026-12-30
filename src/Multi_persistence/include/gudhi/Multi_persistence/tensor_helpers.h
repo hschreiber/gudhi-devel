@@ -79,9 +79,9 @@ class Tensor {
     return *(ptr_ + _map(indices));
   }
 
-  rank_type rank() const noexcept { return shape_.size(); }
+  [[nodiscard]] rank_type rank() const noexcept { return shape_.size(); }
 
-  rank_type rank_dynamic() const noexcept { return shape_.size(); }
+  [[nodiscard]] rank_type rank_dynamic() const noexcept { return shape_.size(); }
 
   static constexpr std::size_t static_extent([[maybe_unused]] rank_type r) noexcept {
     return std::numeric_limits<std::size_t>::max();
@@ -93,13 +93,11 @@ class Tensor {
   }
 
   size_type size() const noexcept {
-    if (shape_.size() == 0)
-      return 0;
-    else
-      return strides_[0] * shape_[0];
+    if (shape_.size() == 0) return 0;
+    return strides_[0] * shape_[0];
   }
 
-  bool empty() const noexcept { return size() == 0; }
+  [[nodiscard]] bool empty() const noexcept { return size() == 0; }
 
   index_type stride(rank_type r) const {
     GUDHI_CHECK(r < strides_.size(), std::out_of_range("Out of bound index."));
@@ -207,12 +205,12 @@ inline void differentiate(const Tensor_t& tensor, std::size_t axis, [[maybe_unus
 
   GUDHI_CHECK(axis < tensor.rank(), std::out_of_range("differentiate: invalid axis"));
 
-  const std::size_t axis_size = static_cast<std::size_t>(tensor.extent(axis));
+  const std::size_t axis_size = tensor.extent(axis);
   if (axis_size <= 1 || tensor.empty()) return;
 
   // The data is a flat block seen as [outer][axis_size][stride], where stride is the distance
   // between consecutive indices along `axis` (valid because contiguous layout).
-  const std::size_t stride = static_cast<std::size_t>(tensor.stride(axis));
+  const std::size_t stride = tensor.stride(axis);
   const std::size_t outer = tensor.size() / (axis_size * stride);
   const auto view = Gudhi::Simple_mdspan(tensor.data_handle(), outer, axis_size, stride);
 
