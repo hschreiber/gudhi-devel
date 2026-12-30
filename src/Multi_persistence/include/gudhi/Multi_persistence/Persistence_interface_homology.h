@@ -24,7 +24,7 @@
 #include <boost/range/adaptor/transformed.hpp>
 
 #include <gudhi/Matrix.h>
-#include <gudhi/Multi_parameter_filtered_complex.h>
+#include <gudhi/Multi_persistence/Slicer_persistence_backend.h>
 #include <gudhi/Debug_utils.h>
 
 namespace Gudhi {
@@ -47,16 +47,24 @@ namespace multi_persistence {
  * @tparam MultiFiltrationValue Value of @ref Slicer::Filtration_value.
  */
 template <class PosIdxPersistenceMatrixOptions, class MultiFiltrationValue>
-class Persistence_interface_homology {
+class Persistence_interface_homology
+    : public Slicer_persistence_backend<typename MultiFiltrationValue::value_type,
+                                        typename PosIdxPersistenceMatrixOptions::Index,
+                                        typename PosIdxPersistenceMatrixOptions::Dimension> {
  public:
+  using Backend = Slicer_persistence_backend<typename MultiFiltrationValue::value_type,
+                                             typename PosIdxPersistenceMatrixOptions::Index,
+                                             typename PosIdxPersistenceMatrixOptions::Dimension>; /**< Base type. */
+  using value_type = typename MultiFiltrationValue::value_type; /**< Slice element. */
   using Options = PosIdxPersistenceMatrixOptions;            /**< Matrix options */
   using Dimension = typename Options::Dimension;             /**< Dimension type */
   using Index = typename Options::Index;                     /**< Index type */
-  using Complex = Multi_parameter_filtered_complex<MultiFiltrationValue, Index, Dimension>; /**< Complex type */
+  using Complex = typename Backend::Complex;                 /**< Complex type */
   using Matrix = Gudhi::persistence_matrix::Matrix<Options>; /**< Matrix type */
   using Map = std::vector<Index>;                            /**< Permutation map for filtration order */
   using Bar = typename Matrix::Bar;                          /**< Bar type */
-  using Cycle = typename Matrix::Cycle;                      /**< Cycle type */
+  using Cycle = typename Backend::Cycle;                     /**< Cycle type */
+  using Barcode = typename Backend::Barcode;                 /**< Barcode type */
   template <class Other_complex>
   using As_type = Persistence_interface_homology<PosIdxPersistenceMatrixOptions,
                                                  typename Other_complex::Filtration_value>; /**< This type. */
@@ -71,11 +79,12 @@ class Persistence_interface_homology {
 
   Persistence_interface_homology() : complex_(nullptr) {}
 
-  template <class Filtration_range>
-  Persistence_interface_homology(const Complex& cpx, const Filtration_range& filtrationValues, bool ignoreInf = false)
+  Persistence_interface_homology(const Complex& cpx, const std::vector<value_type>& filtrationValues,
+                                 bool ignoreInf = false)
       : complex_(&cpx), matrix_(filtrationValues.size()), order_(filtrationValues.size()) {
     static_assert(Options::has_column_pairings, "Underlying matrix has to store barcode.");
 
+    Backend::set_initialized_complex(cpx);
     _initialize_order(filtrationValues, ignoreInf);
     _initialize_persistence();
   }
@@ -83,15 +92,21 @@ class Persistence_interface_homology {
   Persistence_interface_homology(const Persistence_interface_homology& other) = default;
 
   Persistence_interface_homology(Persistence_interface_homology&& other) noexcept
-      : complex_(std::exchange(other.complex_, nullptr)),
+      : Backend(std::move(other)),
+        complex_(std::exchange(other.complex_, nullptr)),
         matrix_(std::move(other.matrix_)),
         order_(std::move(other.order_)) {}
 
-  ~Persistence_interface_homology() = default;
+  ~Persistence_interface_homology() override = default;
+
+  [[nodiscard]] std::unique_ptr<Backend> clone() const override {
+    return std::make_unique<Persistence_interface_homology>(*this);
+  }
 
   Persistence_interface_homology& operator=(const Persistence_interface_homology& other) = default;
 
   Persistence_interface_homology& operator=(Persistence_interface_homology&& other) noexcept {
+    Backend::operator=(std::move(other));
     complex_ = std::exchange(other.complex_, nullptr);
     matrix_ = std::move(other.matrix_);
     order_ = std::move(other.order_);
@@ -103,12 +118,13 @@ class Persistence_interface_homology {
   /**
    * @brief The `ignoreInf` argument is not ignored for this class.
    */
-  template <class Filtration_range>
-  void initialize(const Complex& cpx, const Filtration_range& filtrationValues, bool ignoreInf = false) {
+  void initialize(const Complex& cpx, const std::vector<value_type>& filtrationValues,
+                  bool ignoreInf = false) override {
     complex_ = &cpx;
     matrix_ = Matrix(filtrationValues.size());
     order_.resize(filtrationValues.size());
 
+    Backend::set_initialized_complex(cpx);
     _initialize_order(filtrationValues, ignoreInf);
     _initialize_persistence();
   }
@@ -116,56 +132,67 @@ class Persistence_interface_homology {
   /**
    * @brief The `ignoreInf` argument is not ignored for this class.
    */
-  template <class Filtration_range>
-  void update(const Filtration_range& filtrationValues, bool ignoreInf = false) {
+  void update(const std::vector<value_type>& filtrationValues, bool ignoreInf = false) override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Barcode can not be updated uninitialized."));
 
     initialize(*complex_, filtrationValues, ignoreInf);
   }
 
-  [[nodiscard]] bool is_initialized() const { return complex_ != nullptr; }
+  [[nodiscard]] bool is_initialized() const override { return complex_ != nullptr; }
 
-  const Map& get_current_order() const { return order_; }
+  const Map& get_current_order() const override { return order_; }
 
-  auto get_barcode() {
+  Barcode get_barcode() override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Barcode can not be computed uninitialized."));
 
     const auto& barcode = matrix_.get_current_barcode();
-    return boost::adaptors::transform(barcode, [&](const Bar& bar) -> Bar {
-      return Bar(order_[bar.birth], bar.death == Bar::inf ? bar.death : order_[bar.death], bar.dim);
-    });
-  }
-
-  std::vector<Cycle> get_all_representative_cycles(bool update = true, Dimension dim = nullDimension) {
-    static_assert(has_rep_cycles, "`get_all_representative_cycles` is not enabled with the given options.");
-    GUDHI_CHECK(is_initialized(), std::logic_error("Representative cycles can not be computed uninitialized."));
-
-    if (update) matrix_.update_all_representative_cycles(dim);
-    const auto& cycles = matrix_.get_all_representative_cycles();
-    std::vector<Cycle> out;
-    if (dim == nullDimension) out.reserve(cycles.size());
-    // if update is false, there could be more than the right cycles in `cycles`
-    for (const auto& c : cycles) {
-      // c should never be empty
-      if (dim == nullDimension || matrix_.get_column_dimension(c[0]) == dim) {
-        out.emplace_back();
-        out.back().reserve(c.size());
-        std::transform(c.begin(), c.end(), std::back_inserter(out.back()), [&](Index i) {
-          return order_[i];
-        });
-      }
+    Barcode out;
+    out.reserve(barcode.size());
+    for (const Bar& bar : barcode) {
+      out.emplace_back(order_[bar.birth], bar.death == Bar::inf ? bar.death : order_[bar.death], bar.dim);
     }
     return out;
   }
 
-  auto get_representative_cycle(Index barcodeIndex, bool update = true) {
-    static_assert(has_rep_cycles, "`get_representative_cycle` is not enabled with the given options.");
-    GUDHI_CHECK(is_initialized(), std::logic_error("Representative cycles can not be computed uninitialized."));
+  [[nodiscard]] bool supports_representative_cycles() const override { return has_rep_cycles; }
 
-    const auto& bar = matrix_.get_current_barcode()[barcodeIndex];
-    if (update) matrix_.update_representative_cycle(bar);
-    const auto& cycle = matrix_.get_representative_cycle(bar);
-    return boost::adaptors::transform(cycle, [&](const Index& i) -> Index { return order_[i]; });
+  std::vector<Cycle> get_all_representative_cycles(bool update = true, Dimension dim = nullDimension) override {
+    if constexpr (has_rep_cycles) {
+      GUDHI_CHECK(is_initialized(), std::logic_error("Representative cycles can not be computed uninitialized."));
+
+      if (update) matrix_.update_all_representative_cycles(dim);
+      const auto& cycles = matrix_.get_all_representative_cycles();
+      std::vector<Cycle> out;
+      if (dim == nullDimension) out.reserve(cycles.size());
+      // if update is false, there could be more than the right cycles in `cycles`
+      for (const auto& c : cycles) {
+        // c should never be empty
+        if (dim == nullDimension || matrix_.get_column_dimension(c[0]) == dim) {
+          out.emplace_back();
+          out.back().reserve(c.size());
+          std::transform(c.begin(), c.end(), std::back_inserter(out.back()), [&](Index i) { return order_[i]; });
+        }
+      }
+      return out;
+    } else {
+      return Backend::get_all_representative_cycles(update, dim);
+    }
+  }
+
+  Cycle get_representative_cycle(Index barcodeIndex, bool update = true) override {
+    if constexpr (has_rep_cycles) {
+      GUDHI_CHECK(is_initialized(), std::logic_error("Representative cycles can not be computed uninitialized."));
+
+      const auto& bar = matrix_.get_current_barcode()[barcodeIndex];
+      if (update) matrix_.update_representative_cycle(bar);
+      const auto& cycle = matrix_.get_representative_cycle(bar);
+      Cycle out;
+      out.reserve(cycle.size());
+      for (const auto& i : cycle) out.push_back(order_[i]);
+      return out;
+    } else {
+      return Backend::get_representative_cycle(barcodeIndex, update);
+    }
   }
 
   friend std::ostream& operator<<(std::ostream& stream, Persistence_interface_homology& pers) {

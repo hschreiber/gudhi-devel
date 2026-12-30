@@ -21,6 +21,7 @@
 
 #include <gudhi/Debug_utils.h>
 #include <gudhi/vineyard_base.h>
+#include <gudhi/Multi_persistence/Slicer_persistence_backend.h>
 
 namespace Gudhi {
 namespace multi_persistence {
@@ -35,18 +36,26 @@ namespace multi_persistence {
  *
  * @tparam VineyardOptions Options respecting the @ref Gudhi::vineyard::VineyardOptions concept.
  */
-template <class VineyardOptions = Gudhi::vineyard::Default_vineyard_options>
-class Persistence_interface_vineyard {
+template <class VineyardOptions = Gudhi::vineyard::Default_vineyard_options, class Value = double>
+class Persistence_interface_vineyard
+    : public Slicer_persistence_backend<Value, typename Gudhi::vineyard::Vineyard_base<VineyardOptions>::Index,
+                                        typename Gudhi::vineyard::Vineyard_base<VineyardOptions>::Dimension> {
  public:
+  using Backend =
+      Slicer_persistence_backend<Value, typename Gudhi::vineyard::Vineyard_base<VineyardOptions>::Index,
+                                 typename Gudhi::vineyard::Vineyard_base<VineyardOptions>::Dimension>; /**< Base. */
+  using value_type = Value;                        /**< Slice element. */
+  using Complex = typename Backend::Complex;       /**< Complex type. */
+  using Barcode = typename Backend::Barcode;       /**< Barcode type. */
   using Options = VineyardOptions;
   using Vineyard = Gudhi::vineyard::Vineyard_base<Options>; /**< Vineyard computation base */
   using Dimension = typename Vineyard::Dimension;           /**< Dimension type */
   using Index = typename Vineyard::Index;                   /**< Index type */
   using Bar = typename Vineyard::Bar;                       /**< Bar type */
-  using Cycle = typename Vineyard::Cycle;                   /**< Cycle type */
+  using Cycle = typename Backend::Cycle;                    /**< Cycle type */
   using Map = typename Vineyard::Permutation;               /**< Permutation map for filtration order. */
-  template <class Complex>
-  using As_type = Persistence_interface_vineyard<Options>;  /**< This type. */
+  template <class Complex_>
+  using As_type = Persistence_interface_vineyard<Options, typename Complex_::value_type>;  /**< This type. */
 
   static constexpr auto nullDeath = Bar::inf;  /**< Death value of the barcode when the bar never died. */
   static constexpr bool is_vine = true;        /**< True: update optimization + barcode matching enabled. */
@@ -57,13 +66,19 @@ class Persistence_interface_vineyard {
   template <class Complex, class Filtration_range>
   Persistence_interface_vineyard(const Complex& cpx, const Filtration_range& filtrationValues,
                                  [[maybe_unused]] bool ignoreInf = false)
-      : vineyard_(cpx.get_boundaries(), cpx.get_dimensions(), filtrationValues) {}
+      : vineyard_(cpx.get_boundaries(), cpx.get_dimensions(), filtrationValues) {
+    Backend::set_initialized_complex(cpx);
+  }
 
   Persistence_interface_vineyard(const Persistence_interface_vineyard& other) = default;
 
   Persistence_interface_vineyard(Persistence_interface_vineyard&& other) noexcept = default;
 
-  ~Persistence_interface_vineyard() = default;
+  ~Persistence_interface_vineyard() override = default;
+
+  [[nodiscard]] std::unique_ptr<Backend> clone() const override {
+    return std::make_unique<Persistence_interface_vineyard>(*this);
+  }
 
   Persistence_interface_vineyard& operator=(const Persistence_interface_vineyard& other) = default;
 
@@ -75,9 +90,9 @@ class Persistence_interface_vineyard {
    * @brief The `ignoreInf` argument is ignored for this class, as it disrupts the matching property of the barcodes
    * after update.
    */
-  template <class Complex, class Filtration_range>
-  void initialize(const Complex& cpx, const Filtration_range& filtrationValues,
-                  [[maybe_unused]] bool ignoreInf = false) {
+  void initialize(const Complex& cpx, const std::vector<value_type>& filtrationValues,
+                  [[maybe_unused]] bool ignoreInf = false) override {
+    Backend::set_initialized_complex(cpx);
     vineyard_.initialize(cpx.get_boundaries(), cpx.get_dimensions(), filtrationValues);
   }
 
@@ -85,33 +100,39 @@ class Persistence_interface_vineyard {
    * @brief The `ignoreInf` argument is ignored for this class, as it disrupts the matching property of the barcodes
    * after update.
    */
-  template <class Filtration_range>
-  void update(const Filtration_range& filtrationValues, [[maybe_unused]] bool ignoreInf = false) {
+  void update(const std::vector<value_type>& filtrationValues, [[maybe_unused]] bool ignoreInf = false) override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Barcode can not be updated uninitialized."));
 
     vineyard_.update(filtrationValues);
   }
 
-  [[nodiscard]] bool is_initialized() const { return vineyard_.is_initialized(); }
+  [[nodiscard]] bool is_initialized() const override { return vineyard_.is_initialized(); }
 
-  const Map& get_current_order() const { return vineyard_.get_current_order(); }
+  const Map& get_current_order() const override { return vineyard_.get_current_order(); }
 
-  auto get_barcode() {
+  Barcode get_barcode() override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Barcode can not be computed uninitialized."));
 
-    return vineyard_.get_current_barcode();
+    const auto& barcode = vineyard_.get_current_barcode();
+    return Barcode(barcode.begin(), barcode.end());
   }
 
-  std::vector<Cycle> get_all_representative_cycles(bool update = true, Dimension dim = Vineyard::nullDimension) {
+  [[nodiscard]] bool is_vineyard() const override { return true; }
+
+  [[nodiscard]] bool supports_representative_cycles() const override { return true; }
+
+  std::vector<Cycle> get_all_representative_cycles(bool update = true,
+                                                   Dimension dim = Vineyard::nullDimension) override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Representative cycles can not be computed uninitialized."));
 
     return vineyard_.get_all_current_representative_cycles(update, dim);
   }
 
-  auto get_representative_cycle(Index barcodeIndex, bool update = true) {
+  Cycle get_representative_cycle(Index barcodeIndex, bool update = true) override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Representative cycles can not be computed uninitialized."));
 
-    return vineyard_.get_current_representative_cycle(barcodeIndex, update);
+    const auto& cycle = vineyard_.get_current_representative_cycle(barcodeIndex, update);
+    return Cycle(cycle.begin(), cycle.end());
   }
 
   friend std::ostream& operator<<(std::ostream& stream, Persistence_interface_vineyard& pers) {

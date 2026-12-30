@@ -10,6 +10,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -355,4 +356,78 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(multi_complex_serialization, Fil, list_of_tested_v
   BOOST_CHECK(cpx == copy);
 
   delete[] buffer;
+}
+
+// Same cells as the input of the slicer tests
+template <class Fil>
+Multi_parameter_filtered_complex<Fil, I, D> build_normalization_complex() {
+  using ini = std::initializer_list<typename Fil::value_type>;
+
+  return Multi_parameter_filtered_complex<Fil, I, D>(
+      {{}, {}, {}, {0, 1}, {1, 2}, {0, 2}, {3, 4, 5}, {}, {1, 7}},
+      {0, 0, 0, 1, 1, 1, 2, 0, 1},
+      {ini{0, 2, 2}, ini{0, 2, 1}, ini{0, 1, 3}, ini{3, 2, 3}, ini{3, 4, 5}, ini{6, 3, 5}, ini{6, 5, 6}, ini{5, 6, 8},
+       ini{5, 7, 8}});
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(multi_complex_bounding_box, Fil, list_of_tested_variants) {
+  using T = typename Fil::value_type;
+
+  const auto cpx = build_normalization_complex<Fil>();
+
+  auto box = cpx.get_bounding_box();
+  const auto& lower = box.get_lower_corner();
+  const auto& upper = box.get_upper_corner();
+  BOOST_REQUIRE_EQUAL(lower.size(), 3);
+  BOOST_REQUIRE_EQUAL(upper.size(), 3);
+  BOOST_CHECK_EQUAL(lower[0], T(0));
+  BOOST_CHECK_EQUAL(lower[1], T(1));
+  BOOST_CHECK_EQUAL(lower[2], T(1));
+  BOOST_CHECK_EQUAL(upper[0], T(6));
+  BOOST_CHECK_EQUAL(upper[1], T(7));
+  BOOST_CHECK_EQUAL(upper[2], T(8));
+}
+
+template <class Complex>
+void test_filtration_values(const Complex& cpx, const std::vector<std::vector<double>>& expected) {
+  const auto& fils = cpx.get_filtration_values();
+  BOOST_REQUIRE_EQUAL(fils.size(), expected.size());
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    BOOST_REQUIRE_EQUAL(fils[i].num_parameters(), expected[i].size());
+    for (std::size_t j = 0; j < expected[i].size(); ++j) {
+      BOOST_CHECK_CLOSE(static_cast<double>(fils[i](0, j)), expected[i][j], 1e-4);
+    }
+  }
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(multi_complex_normalize, Fil, list_of_tested_variants) {
+  using T = typename Fil::value_type;
+
+  if constexpr (std::is_floating_point_v<T>) {
+    auto cpx = build_normalization_complex<Fil>();
+    cpx.normalize_filtration_values();
+    test_filtration_values(cpx,
+                           {{0., 1. / 6., 1. / 7.},
+                            {0., 1. / 6., 0.},
+                            {0., 0., 2. / 7.},
+                            {1. / 2., 1. / 6., 2. / 7.},
+                            {1. / 2., 1. / 2., 4. / 7.},
+                            {1., 1. / 3., 4. / 7.},
+                            {1., 2. / 3., 5. / 7.},
+                            {5. / 6., 5. / 6., 1.},
+                            {5. / 6., 1., 1.}});
+
+    auto cpx2 = build_normalization_complex<Fil>();
+    cpx2.normalize_filtration_values(Gudhi::multi_persistence::Box<T>({0, 0, 0}, {4, 4, 4}));
+    test_filtration_values(cpx2,
+                           {{0., 1. / 2., 1. / 2.},
+                            {0., 1. / 2., 1. / 4.},
+                            {0., 1. / 4., 3. / 4.},
+                            {3. / 4., 1. / 2., 3. / 4.},
+                            {3. / 4., 1., 5. / 4.},
+                            {3. / 2., 3. / 4., 5. / 4.},
+                            {3. / 2., 5. / 4., 3. / 2.},
+                            {5. / 4., 3. / 2., 2.},
+                            {5. / 4., 7. / 4., 2.}});
+  }
 }

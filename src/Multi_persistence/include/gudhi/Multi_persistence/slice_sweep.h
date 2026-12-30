@@ -20,6 +20,7 @@
 #ifndef GUDHI_MP_SLICE_SWEEP_H_
 #define GUDHI_MP_SLICE_SWEEP_H_
 
+#include <memory>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -85,11 +86,11 @@ inline decltype(auto) _dispatch_on_number_of_parameters(std::size_t numberOfPara
                                                         Fn &&fn) {
   switch (numberOfParameters) {
     case 2:
-      return fn(std::integral_constant<std::size_t, 2>{});
+      return std::forward<Fn>(fn)(std::integral_constant<std::size_t, 2>{});
     case 3:
-      return fn(std::integral_constant<std::size_t, 3>{});
+      return std::forward<Fn>(fn)(std::integral_constant<std::size_t, 3>{});
     case 4:
-      return fn(std::integral_constant<std::size_t, 4>{});
+      return std::forward<Fn>(fn)(std::integral_constant<std::size_t, 4>{});
     default:
       throw std::runtime_error(errorMessage);
   }
@@ -154,17 +155,22 @@ class Slice_sweep {
     };
 
 #ifdef GUDHI_USE_TBB
-    if (!Slicer::Persistence::is_vine && nJobs_ != 1) {
-      using ThreadSafe = typename Slicer::Thread_safe;
-      ThreadSafe prototype(*slicer_);
-      tbb::enumerable_thread_specific<ThreadSafe> threadSlicers(prototype);
+    if (!slicer_->get_persistence_algorithm()->is_vineyard() && nJobs_ != 1) {
+      // each thread needs its own persistence computation
+      using Backend = typename Slicer::Persistence;
+      tbb::enumerable_thread_specific<std::pair<Slicer, std::unique_ptr<Backend>>> threadSlicers([&]() {
+        auto backend = slicer_->get_persistence_algorithm()->clone();
+        Slicer copy(*slicer_);
+        copy.set_persistence_algorithm(backend.get());
+        return std::make_pair(std::move(copy), std::move(backend));
+      });
 
       // limits the number of threads (n_jobs <= 0: as many as possible)
       tbb::task_arena arena(nJobs_ > 0 ? nJobs_ : tbb::task_arena::automatic);
       arena.execute([&] {
         tbb::parallel_for(tbb::blocked_range<std::size_t>(0, nbPaths),
                           [&](const tbb::blocked_range<std::size_t> &range) {
-                            visit(threadSlicers.local(), range.begin(), range.end());
+                            visit(threadSlicers.local().first, range.begin(), range.end());
                           });
       });
       return;
@@ -183,7 +189,7 @@ class Slice_sweep {
   template <class PathSlicer, typename OnBar>
   void for_each_bar(PathSlicer &pathSlicer, const Path &path, OnBar &&on_bar) const {
     auto &slice = pathSlicer.get_slice();
-    const auto &filtrationValues = pathSlicer.get_filtration_values();
+    const auto &filtrationValues = pathSlicer.get_filtered_complex()->get_filtration_values();
 
     for (std::size_t k = 0; k < filtrationValues.size(); ++k) {
       slice[k] = family_.slice_value(filtrationValues[k], path);
@@ -276,7 +282,7 @@ class Packed_sparse_accumulator {
       const auto extent = static_cast<Key>(keyShape_[axis]);
       const auto coordinate = static_cast<Key>(coordinates[axis]);
       GUDHI_CHECK(coordinate < extent, std::invalid_argument("Internal error: invalid sparse coordinate."));
-      key = key * extent + coordinate;
+      key = (key * extent) + coordinate;
     }
     return key;
   }

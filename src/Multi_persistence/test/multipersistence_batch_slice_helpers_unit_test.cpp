@@ -26,7 +26,6 @@
 #include <gudhi/Multi_parameter_filtration_value.h>
 #include <gudhi/slicer_helpers.h>
 #include <gudhi/Slicer.h>
-#include <gudhi/Thread_safe_slicer.h>
 #include <gudhi/multi_simplex_tree_helpers.h>
 #include <gudhi/multi_persistence_landscapes.h>
 #include <gudhi/Multi_persistence/Persistence_interface_homology.h>
@@ -43,7 +42,6 @@ using Gudhi::multi_persistence::Persistence_interface_homology;
 using Gudhi::multi_persistence::Persistence_interface_vineyard;
 using Gudhi::multi_persistence::persistence_on_slices;
 using Gudhi::multi_persistence::Slicer;
-using Gudhi::multi_persistence::Thread_safe_slicer;
 
 using I = std::uint32_t;
 using D = int;
@@ -80,20 +78,29 @@ struct Multi_persistence_vineyard_chain_options : Gudhi::vineyard::Default_viney
 
 using Flat_MFV = Multi_parameter_filtration_value<Flat_array_filtration<T>>;
 using Nested_MFV = Multi_parameter_filtration_value<Nested_array_filtration<T>>;
+using Flat_complex = Multi_parameter_filtered_complex<Flat_MFV, I, D>;
+using Nested_complex = Multi_parameter_filtered_complex<Nested_MFV, I, D>;
+
+// A slicer is built from a complex and a persistence backend
+template <class Cpx, class Pers>
+struct Variant {
+  using Complex = Cpx;
+  using Persistence = Pers;
+};
 
 using list_of_tested_slicer_variants =
-    boost::mpl::list<Slicer<Flat_MFV, Persistence_interface_homology<Multi_persistence_r_options, Flat_MFV>>,
-                     Slicer<Flat_MFV, Persistence_interface_homology<Multi_persistence_ru_options, Flat_MFV>>,
-                     Slicer<Flat_MFV, Persistence_interface_homology<Multi_persistence_chain_options, Flat_MFV>>,
-                     Slicer<Flat_MFV, Persistence_interface_cohomology<Flat_MFV>>,
-                     Slicer<Flat_MFV, Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options>>,
-                     Slicer<Flat_MFV, Persistence_interface_vineyard<Multi_persistence_vineyard_chain_options>>,
-                     Slicer<Nested_MFV, Persistence_interface_homology<Multi_persistence_r_options, Nested_MFV>>,
-                     Slicer<Nested_MFV, Persistence_interface_homology<Multi_persistence_ru_options, Nested_MFV>>,
-                     Slicer<Nested_MFV, Persistence_interface_homology<Multi_persistence_chain_options, Nested_MFV>>,
-                     Slicer<Nested_MFV, Persistence_interface_cohomology<Nested_MFV>>,
-                     Slicer<Nested_MFV, Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options>>,
-                     Slicer<Nested_MFV, Persistence_interface_vineyard<Multi_persistence_vineyard_chain_options>>>;
+    boost::mpl::list<Variant<Flat_complex, Persistence_interface_homology<Multi_persistence_r_options, Flat_MFV>>,
+                     Variant<Flat_complex, Persistence_interface_homology<Multi_persistence_ru_options, Flat_MFV>>,
+                     Variant<Flat_complex, Persistence_interface_homology<Multi_persistence_chain_options, Flat_MFV>>,
+                     Variant<Flat_complex, Persistence_interface_cohomology<Flat_MFV>>,
+                     Variant<Flat_complex, Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options, T>>,
+                     Variant<Flat_complex, Persistence_interface_vineyard<Multi_persistence_vineyard_chain_options, T>>,
+                     Variant<Nested_complex, Persistence_interface_homology<Multi_persistence_r_options, Nested_MFV>>,
+                     Variant<Nested_complex, Persistence_interface_homology<Multi_persistence_ru_options, Nested_MFV>>,
+                     Variant<Nested_complex, Persistence_interface_homology<Multi_persistence_chain_options, Nested_MFV>>,
+                     Variant<Nested_complex, Persistence_interface_cohomology<Nested_MFV>>,
+                     Variant<Nested_complex, Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options, T>>,
+                     Variant<Nested_complex, Persistence_interface_vineyard<Multi_persistence_vineyard_chain_options, T>>>;
 
 template <class Fil>
 Multi_parameter_filtered_complex<Fil, I, D> build_simple_input_complex() {
@@ -124,9 +131,9 @@ Test_multi_dimensional_barcode get_barcode(const Multi_dimensional_flat_barcode&
   return out;
 }
 
-template <class Slicer>
-void test_slicer_batch_persistence(Slicer& s) {
-  using Index = typename Slicer::Index;
+template <class Slicer_t>
+void test_slicer_batch_persistence(Slicer_t& s) {
+  using Index = typename Slicer_t::Index;
   T inf = std::numeric_limits<T>::infinity();
 
   auto barcodes = persistence_on_slices<T>(s, {{0, 1, 1}, {2, 4, 2}, {2, 1, 0}}, {}, false);
@@ -178,19 +185,31 @@ void test_slicer_batch_persistence(Slicer& s) {
   }
 
   BOOST_CHECK(orderedBarcodes == orderedBarcodes2);
+
+  // same lines, but given as slices
+  std::vector<std::vector<T>> slices;
+  for (const auto& point : std::vector<std::vector<T>>{{0, 1, 1}, {2, 4, 2}, {2, 1, 0}}) {
+    s.push_to(Gudhi::multi_persistence::Line<T>(point));
+    slices.push_back(s.get_slice());
+  }
+  barcodes = persistence_on_slices<T>(s, slices, false);
+  BOOST_REQUIRE_EQUAL(barcodes.size(), 3);
+  for (std::size_t j = 0; j < barcodes.size(); ++j) BOOST_CHECK(get_barcode(barcodes[j]) == orderedBarcodes[j]);
 }
 
-BOOST_AUTO_TEST_CASE_TEMPLATE(slicer_batch_persistence, Slicer, list_of_tested_slicer_variants) {
-  using Fil = typename Slicer::Filtration_value;
+BOOST_AUTO_TEST_CASE_TEMPLATE(slicer_batch_persistence, V, list_of_tested_slicer_variants) {
+  using Slicer_t = Slicer<typename V::Complex::Filtration_value>;
+  using Fil = typename V::Complex::Filtration_value;
 
-  auto cpx = build_simple_input_complex<Fil>();
+  const auto cpx = build_simple_input_complex<Fil>();
 
-  Slicer s(cpx);
+  typename V::Persistence pers;
+  Slicer_t s(&cpx, &pers);
   test_slicer_batch_persistence(s);
-  Thread_safe_slicer wc = s.weak_copy();
-  test_slicer_batch_persistence(wc);
-  Thread_safe_slicer tss(s);
-  test_slicer_batch_persistence(tss);
+  auto copyBackend = s.get_persistence_algorithm()->clone();
+  Slicer copy(s);
+  copy.set_persistence_algorithm(copyBackend.get());
+  test_slicer_batch_persistence(copy);
 }
 
 template <class Fil>
@@ -211,8 +230,8 @@ Multi_parameter_filtered_complex<Fil, I, D> build_simple_input_complex2() {
   return Complex(bc, dc, fc);
 }
 
-template <class Slicer>
-void test_slicer_landscapes(Slicer& s) {
+template <class Slicer_t>
+void test_slicer_landscapes(Slicer_t& s) {
   std::vector<T> xGrid = {0, 2, 4, 6, 8, 10, 12};
   std::vector<T> yGrid = {0, 3, 6, 9, 12, 15};
   std::vector<T> direction = {2, 1};
@@ -220,6 +239,9 @@ void test_slicer_landscapes(Slicer& s) {
 
   std::vector<double> landscapes = compute_slicer_landscapes_on_grid(s, xGrid, yGrid, direction, 2, 3, 1, 0, ks, true);
   BOOST_CHECK_EQUAL(landscapes.size(), ks.size() * xGrid.size() * yGrid.size());
+  // one job (uses the slicer itself) and several jobs (use copies of the slicer) give the same result
+  BOOST_CHECK(compute_slicer_landscapes_on_grid(s, xGrid, yGrid, direction, 2, 3, 1, 0, ks, true, 1) == landscapes);
+  BOOST_CHECK(compute_slicer_landscapes_on_grid(s, xGrid, yGrid, direction, 2, 3, 1, 0, ks, true, 4) == landscapes);
   Gudhi::Simple_mdspan view(landscapes.data(), ks.size(), xGrid.size(), yGrid.size());
 
   std::vector<std::vector<std::vector<double>>> realLS = {{{0., 0., 0., 0., 0., 0.},
@@ -253,4 +275,15 @@ void test_slicer_landscapes(Slicer& s) {
       }
     }
   }
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(slicer_landscapes, V, list_of_tested_slicer_variants) {
+  using Slicer_t = Slicer<typename V::Complex::Filtration_value>;
+  using Fil = typename V::Complex::Filtration_value;
+
+  const auto cpx = build_simple_input_complex2<Fil>();
+
+  typename V::Persistence pers;
+  Slicer_t s(&cpx, &pers);
+  test_slicer_landscapes(s);
 }

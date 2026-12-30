@@ -40,15 +40,22 @@ struct Multi_persistence_vineyard_ru_options : Gudhi::vineyard::Default_vineyard
 using I = std::uint32_t;
 using D = int;
 
+// A slicer is built from a complex and a persistence backend
+template <class Cpx, class Pers>
+struct Variant {
+  using Complex = Cpx;
+  using Persistence = Pers;
+};
+
 using list_of_tested_variants =
-    boost::mpl::list<Slicer<Multi_parameter_filtration_value<Flat_array_filtration<double>>,
-                            Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options>>,
-                     Slicer<Multi_parameter_filtration_value<Nested_array_filtration<double>>,
-                            Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options>>,
-                     Slicer<Multi_parameter_filtration_value<Flat_array_filtration<float>>,
-                            Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options>>,
-                     Slicer<Multi_parameter_filtration_value<Nested_array_filtration<float>>,
-                            Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options>>>;
+    boost::mpl::list<Variant<Multi_parameter_filtered_complex<Multi_parameter_filtration_value<Flat_array_filtration<double>>, I, D>,
+                             Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options, double>>,
+                     Variant<Multi_parameter_filtered_complex<Multi_parameter_filtration_value<Nested_array_filtration<double>>, I, D>,
+                             Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options, double>>,
+                     Variant<Multi_parameter_filtered_complex<Multi_parameter_filtration_value<Flat_array_filtration<float>>, I, D>,
+                             Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options, float>>,
+                     Variant<Multi_parameter_filtered_complex<Multi_parameter_filtration_value<Nested_array_filtration<float>>, I, D>,
+                             Persistence_interface_vineyard<Multi_persistence_vineyard_ru_options, float>>>;
 
 template <class Fil>
 Multi_parameter_filtered_complex<Fil, I, D> build_simple_input_complex() {
@@ -66,8 +73,8 @@ Multi_parameter_filtered_complex<Fil, I, D> build_simple_input_complex() {
   return Complex(bc, dc, fc);
 }
 
-BOOST_AUTO_TEST_CASE_TEMPLATE(mma, Slicer_t, list_of_tested_variants) {
-  using Fil = typename Slicer_t::Filtration_value;
+BOOST_AUTO_TEST_CASE_TEMPLATE(mma, V, list_of_tested_variants) {
+  using Fil = typename V::Complex::Filtration_value;
   using T = typename Fil::value_type;
   using S = typename Module<T>::Summand_t;
 
@@ -80,8 +87,10 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(mma, Slicer_t, list_of_tested_variants) {
   S s4({6, 6, 8}, {inf, 7, inf}, numParam, 0);
   S s5({6, 4, 5}, {inf, 5, inf, inf, inf, 6}, numParam, 1);
 
-  auto cpx = build_simple_input_complex<Fil>();
-  Slicer_t slicer(cpx);
+  const auto cpx = build_simple_input_complex<Fil>();
+  const auto reference = cpx;
+  typename V::Persistence pers;
+  Slicer slicer(&cpx, &pers);
 
   auto mod = multiparameter_module_approximation(slicer, 1, {0, 1, 0}, {5, 8, 8});
   BOOST_CHECK_EQUAL(mod.get_number_of_parameters(), numParam);
@@ -121,4 +130,7 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(mma, Slicer_t, list_of_tested_variants) {
   BOOST_CHECK(mod.get_summand(2) == s13);
   BOOST_CHECK(mod.get_summand(3) == s14);
   BOOST_CHECK(mod.get_summand(4) == s15);
+
+  // the module approximation works on copies of the slicer, never on copies or modifications of the complex
+  BOOST_CHECK(cpx == reference);
 }

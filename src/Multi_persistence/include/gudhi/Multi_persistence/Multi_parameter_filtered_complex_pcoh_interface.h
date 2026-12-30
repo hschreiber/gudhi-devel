@@ -17,11 +17,12 @@
 #ifndef GUDHI_MP_COMPLEX_PCOH_INTERFACE_H_INCLUDED
 #define GUDHI_MP_COMPLEX_PCOH_INTERFACE_H_INCLUDED
 
+#include <limits>
 #include <utility>
 #include <vector>
 
 #include <gudhi/Debug_utils.h>
-#include <gudhi/Multi_parameter_filtered_complex.h>
+#include <gudhi/Multi_persistence/Slicer_complex_backend.h>
 
 namespace Gudhi {
 namespace multi_persistence {
@@ -42,7 +43,7 @@ namespace multi_persistence {
 template <class MultiFiltrationValue, typename I = std::uint32_t, typename D = int>
 class Multi_parameter_filtered_complex_pcoh_interface {
  public:
-  using Complex = Multi_parameter_filtered_complex<MultiFiltrationValue, I, D>; /**< Complex type */
+  using Complex = Slicer_complex_topology<I, D>; /**< Complex type */
   using Simplex_key = typename Complex::Index;                                  /**< Simplex_key type */
   using Simplex_handle = Simplex_key;                                           /**< Simplex_handle type */
   using Filtration_value = Simplex_key;                                         /**< Internal filtration value type */

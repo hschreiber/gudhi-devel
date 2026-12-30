@@ -37,6 +37,7 @@
 #include <gudhi/serialization_utils.h>
 #include <gudhi/Multi_persistence/Box.h>
 #include <gudhi/Multi_persistence/complex_helpers.h>
+#include <gudhi/Multi_persistence/Slicer_complex_backend.h>
 #include <gudhi/Projective_cover_kernel.h>
 #include <gudhi/Multi_parameter_filtration_value.h>  //for lex order
 #include <gudhi/Multi_filtration/multi_filtration_conversions.h>
@@ -56,7 +57,8 @@ namespace multi_persistence {
  * @tparam D Dimension type. Default value: int.
  */
 template <class MultiFiltrationValue, typename I = std::uint32_t, typename D = int>
-class Multi_parameter_filtered_complex {
+class Multi_parameter_filtered_complex
+    : public Slicer_complex_backend<MultiFiltrationValue, I, D> {
  public:
   using Index = I;                                    /**< Complex index type. */
   using Filtration_value = MultiFiltrationValue;      /**< Filtration value type. */
@@ -254,12 +256,12 @@ class Multi_parameter_filtered_complex {
   /**
    * @brief Returns the number of cells in the complex.
    */
-  [[nodiscard]] Index get_number_of_cycle_generators() const { return boundaries_.size(); }
+  [[nodiscard]] Index get_number_of_cycle_generators() const override { return boundaries_.size(); }
 
   /**
    * @brief Returns the number of parameters in the filtration.
    */
-  [[nodiscard]] Index num_parameters() const {
+  [[nodiscard]] Index num_parameters() const override {
     if (filtrationValues_.empty()) return 0;
     return filtrationValues_[0].num_parameters();
   }
@@ -273,7 +275,7 @@ class Multi_parameter_filtered_complex {
   /**
    * @brief Returns a const reference to the filtration value container.
    */
-  const Filtration_value_container& get_filtration_values() const { return filtrationValues_; }
+  const Filtration_value_container& get_filtration_values() const override { return filtrationValues_; }
 
   /**
    * @brief Returns a reference to the filtration value container.
@@ -285,17 +287,17 @@ class Multi_parameter_filtered_complex {
   /**
    * @brief Returns a const reference to the dimension container.
    */
-  [[nodiscard]] const Dimension_container& get_dimensions() const { return dimensions_; }
+  [[nodiscard]] const Dimension_container& get_dimensions() const override { return dimensions_; }
 
   /**
    * @brief Returns a const reference to the boundary container.
    */
-  [[nodiscard]] const Boundary_container& get_boundaries() const { return boundaries_; }
+  [[nodiscard]] const Boundary_container& get_boundaries() const override { return boundaries_; }
 
   /**
    * @brief Returns the maximal dimension of a cell in the complex.
    */
-  [[nodiscard]] Dimension get_max_dimension() const { return maxDimension_; }
+  [[nodiscard]] Dimension get_max_dimension() const override { return maxDimension_; }
 
   /**
    * @brief Returns a box which corners are respectively the greatest common lower bound of all finite filtration
@@ -594,6 +596,15 @@ class Multi_parameter_filtered_complex {
   //                                                 rivetCompatible, ignoreLastGenerators, stripComments, reverse);
   //   }
   // };
+
+  // Slicer_complex_backend interface
+
+  [[nodiscard]] bool is_equal(const Slicer_complex_backend<MultiFiltrationValue, I, D>& other) const override {
+    const auto* complex = dynamic_cast<const Multi_parameter_filtered_complex*>(&other);
+    return complex != nullptr && *this == *complex;
+  }
+
+  void print(std::ostream& stream) const override { stream << *this; }
 
   /**
    * @brief Equality operator.

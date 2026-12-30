@@ -296,7 +296,10 @@ inline std::vector<double> compute_slicer_landscapes_on_grid(Slicer& mainSlicer,
     auto run = [&] {
       tbb::parallel_for(tbb::blocked_range<std::size_t>(0, numberOfLines, grainSize), [&](const auto& range) {
         tbb::this_task_arena::isolate([&] {
-          compute_value_in_line_range(Slicer(mainSlicer), range.begin(), range.end());
+          auto backend = mainSlicer.get_persistence_algorithm()->clone();
+          Slicer slicer(mainSlicer);
+          slicer.set_persistence_algorithm(backend.get());
+          compute_value_in_line_range(slicer, range.begin(), range.end());
         });
       });
     };

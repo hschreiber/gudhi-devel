@@ -117,12 +117,10 @@ class Multiparameter_module_approximator {
     _progress("Threshold to box:", thresholdToBox_);
   }
 
-  template <class MultiFiltrationValue, class PersistenceAlgorithm, class CoordinateRange = std::initializer_list<T>>
-  Module<T> compute_approximation(Slicer<MultiFiltrationValue, PersistenceAlgorithm>& slicer,
+  template <class MultiFiltrationValue, class CoordinateRange = std::initializer_list<T>>
+  Module<T> compute_approximation(Slicer<MultiFiltrationValue>& slicer,
                                   const CoordinateRange& basepoint, bool complete,
                                   [[maybe_unused]] int n_jobs = 0) const {
-    static_assert(std::is_same_v<typename MultiFiltrationValue::value_type, T>,
-                  "Slicer value type not compatible with class value type.");
 
     Module<T> out;
     const std::size_t numParameters = box_.get_number_of_coordinates();
@@ -241,8 +239,12 @@ class Multiparameter_module_approximator {
       // skip faces with codim d_i=0
       if (!direction_.size() || direction_[i] > 0) {
         _progress("Face", i, " /", numParameters, "with grid size", gridSize_);
+        // each face starts its own persistence computation from the current one
+        auto backend = slicer.get_persistence_algorithm()->clone();
+        S copy(slicer);
+        copy.set_persistence_algorithm(backend.get());
         _rec_approximate_module<0>(mod, Point_t(basepoint.begin(), basepoint.end()), i, numParameters - 1,
-                                   slicer.weak_copy());
+                                   std::move(copy));
       }
     }
 
@@ -304,8 +306,11 @@ class Multiparameter_module_approximator {
     while (!line_iterator.is_finished()) {
       // TODO : multithread, but needs matrix to be thread safe + put mutex on module
       const auto& currPoint = (*line_iterator).base_point();
-      _rec_approximate_module<axis>(module, Point_t(currPoint), gridSizeIdx, paramToIterate - 1,
-                                    currentPersistence.weak_copy());
+      // the sub-grid continues from the current computation without modifying it
+      auto backend = currentPersistence.get_persistence_algorithm()->clone();
+      Slicer copy(currentPersistence);
+      copy.set_persistence_algorithm(backend.get());
+      _rec_approximate_module<axis>(module, Point_t(currPoint), gridSizeIdx, paramToIterate - 1, std::move(copy));
       line_iterator.next(paramToIterate);
     }
   }
@@ -372,13 +377,15 @@ class Multiparameter_module_approximator {
  * Default: -1.
  * @return @ref Module with template parameter @ref MultiFiltrationValue::value_type.
  */
-template <class MultiFiltrationValue, class PersistenceAlgorithm,
-          class CoordinateRange = std::initializer_list<typename MultiFiltrationValue::value_type>,
-          class DirectionRange = std::initializer_list<typename MultiFiltrationValue::value_type>>
-inline Module<typename MultiFiltrationValue::value_type> multiparameter_module_approximation(
-    Slicer<MultiFiltrationValue, PersistenceAlgorithm>& slicer, typename MultiFiltrationValue::value_type precision,
-    const CoordinateRange& boxCorner1, const CoordinateRange& boxCorner2, const DirectionRange& direction = {},
-    bool thresholdToBox = false, bool complete = true, bool verbose = false, [[maybe_unused]] int n_jobs = -1) {
+template <class MultiFiltrationValue, class T = typename MultiFiltrationValue::value_type,
+          class CoordinateRange = std::initializer_list<T>, class DirectionRange = std::initializer_list<T>>
+inline Module<T> multiparameter_module_approximation(Slicer<MultiFiltrationValue>& slicer,
+                                                     typename MultiFiltrationValue::value_type precision,
+                                                     const CoordinateRange& boxCorner1,
+                                                     const CoordinateRange& boxCorner2,
+                                                     const DirectionRange& direction = {}, bool thresholdToBox = false,
+                                                     bool complete = true, bool verbose = false,
+                                                     [[maybe_unused]] int n_jobs = -1) {
   GUDHI_CHECK(slicer.get_number_of_parameters() == boxCorner1.size(),
               std::invalid_argument("Box corners need to have as many coordinates than parameters in the slicer."));
 

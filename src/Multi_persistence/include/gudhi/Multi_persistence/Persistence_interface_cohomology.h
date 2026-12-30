@@ -17,9 +17,11 @@
 #ifndef GUDHI_MP_PERSISTENCE_INTERFACE_COHOMOLOGY_H_INCLUDED
 #define GUDHI_MP_PERSISTENCE_INTERFACE_COHOMOLOGY_H_INCLUDED
 
+#include <numeric>  // std::iota
 #include <vector>
 
 #include <gudhi/Multi_persistence/Multi_parameter_filtered_complex_pcoh_interface.h>
+#include <gudhi/Multi_persistence/Slicer_persistence_backend.h>
 #include <gudhi/persistence_interval.h>
 #include <gudhi/Persistent_cohomology.h>
 
@@ -37,8 +39,11 @@ namespace multi_persistence {
  * @tparam MultiFiltrationValue Filtration value type used in @ref Slicer.
  */
 template <class MultiFiltrationValue>
-class Persistence_interface_cohomology {
+class Persistence_interface_cohomology
+    : public Slicer_persistence_backend<typename MultiFiltrationValue::value_type> {
  public:
+  using Backend = Slicer_persistence_backend<typename MultiFiltrationValue::value_type>; /**< Base type. */
+  using value_type = typename MultiFiltrationValue::value_type;                           /**< Slice element. */
   /**
    * @brief Complex interface for @ref Gudhi::persistent_cohomology::Persistent_cohomology
    */
@@ -63,24 +68,32 @@ class Persistence_interface_cohomology {
 
   Persistence_interface_cohomology() : order_(), interface_(), barcode_() {}
 
-  template <class Filtration_range>
-  Persistence_interface_cohomology(const Complex& cpx, const Filtration_range& filtrationValues, bool ignoreInf = false)
+  Persistence_interface_cohomology(const Complex& cpx, const std::vector<value_type>& filtrationValues,
+                                   bool ignoreInf = false)
       : order_(cpx.get_number_of_cycle_generators()), interface_(cpx, order_), barcode_() {
+    Backend::set_initialized_complex(cpx);
     _initialize_order(cpx, filtrationValues, ignoreInf);
     _initialize_persistence();
   }
 
   Persistence_interface_cohomology(const Persistence_interface_cohomology& other)
-      : order_(other.order_), interface_(other.interface_, order_), barcode_(other.barcode_) {}
+      : Backend(other),
+        order_(other.order_), interface_(other.interface_, order_), barcode_(other.barcode_) {}
 
   Persistence_interface_cohomology(Persistence_interface_cohomology&& other) noexcept
-      : order_(std::move(other.order_)),
+      : Backend(std::move(other)),
+        order_(std::move(other.order_)),
         interface_(std::move(other.interface_), order_),
         barcode_(std::move(other.barcode_)) {}
 
-  ~Persistence_interface_cohomology() = default;
+  ~Persistence_interface_cohomology() override = default;
+
+  [[nodiscard]] std::unique_ptr<Backend> clone() const override {
+    return std::make_unique<Persistence_interface_cohomology>(*this);
+  }
 
   Persistence_interface_cohomology& operator=(const Persistence_interface_cohomology& other) {
+    Backend::operator=(other);
     order_ = other.order_;
     interface_ = PCOH_complex(other.interface_, order_);
     barcode_ = other.barcode_;
@@ -88,6 +101,7 @@ class Persistence_interface_cohomology {
   }
 
   Persistence_interface_cohomology& operator=(Persistence_interface_cohomology&& other) noexcept {
+    Backend::operator=(std::move(other));
     order_ = std::move(other.order_);
     interface_ = PCOH_complex(std::move(other.interface_), order_);
     barcode_ = std::move(other.barcode_);
@@ -99,8 +113,9 @@ class Persistence_interface_cohomology {
   /**
    * @brief The `ignoreInf` argument is not ignored for this class.
    */
-  template <class Filtration_range>
-  void initialize(const Complex& cpx, const Filtration_range& filtrationValues, bool ignoreInf = false) {
+  void initialize(const Complex& cpx, const std::vector<value_type>& filtrationValues,
+                  bool ignoreInf = false) override {
+    Backend::set_initialized_complex(cpx);
     _initialize_order(cpx, filtrationValues, ignoreInf);  // may trigger a relocation for order_
     interface_ = PCOH_complex(cpx, order_);
     _initialize_persistence();
@@ -109,8 +124,7 @@ class Persistence_interface_cohomology {
   /**
    * @brief The `ignoreInf` argument is not ignored for this class.
    */
-  template <class Filtration_range>
-  void update(const Filtration_range& filtrationValues, bool ignoreInf = false) {
+  void update(const std::vector<value_type>& filtrationValues, bool ignoreInf = false) override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Barcode can not be updated uninitialized."));
 
     auto const* cpx = interface_.get_complex_ptr();
@@ -120,11 +134,11 @@ class Persistence_interface_cohomology {
     _initialize_persistence();
   }
 
-  [[nodiscard]] bool is_initialized() const { return interface_.is_initialized(); }
+  [[nodiscard]] bool is_initialized() const override { return interface_.is_initialized(); }
 
-  const Map& get_current_order() const { return order_; }
+  const Map& get_current_order() const override { return order_; }
 
-  const Barcode& get_barcode() {
+  Barcode get_barcode() override {
     GUDHI_CHECK(is_initialized(), std::logic_error("Barcode can not be computed uninitialized."));
     return barcode_;
   }

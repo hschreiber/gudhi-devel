@@ -24,7 +24,9 @@
 #ifndef GUDHI_MP_SLICER_HELPERS_H_
 #define GUDHI_MP_SLICER_HELPERS_H_
 
-// #include <algorithm>
+// #include <memory>
+#include <utility>
+#include <algorithm>
 #include <cstddef>
 // #include <numeric>
 // #include <ostream>
@@ -142,7 +144,7 @@ inline std::vector<typename Slicer::template Multi_dimensional_flat_barcode<U>> 
 
   std::vector<Barcode> out(size);
 
-  if constexpr (Slicer::Persistence::is_vine) {
+  if (slicer.get_persistence_algorithm()->is_vineyard()) {
     std::forward<F>(ini_slicer)(slicer, 0);
     slicer.initialize_persistence_computation(false);
     out[0] = slicer.template get_flat_barcode<true, U, idx>();
@@ -153,9 +155,16 @@ inline std::vector<typename Slicer::template Multi_dimensional_flat_barcode<U>> 
     }
   } else {
 #ifdef GUDHI_USE_TBB
-    tbb::enumerable_thread_specific<Slicer> threadLocals((Slicer(slicer)));
+    // each thread needs its own persistence computation
+    using Backend = typename Slicer::Persistence;
+    tbb::enumerable_thread_specific<std::pair<Slicer, std::unique_ptr<Backend>>> threadLocals([&]() {
+      auto backend = slicer.get_persistence_algorithm()->clone();
+      Slicer copy(slicer);
+      copy.set_persistence_algorithm(backend.get());
+      return std::make_pair(std::move(copy), std::move(backend));
+    });
     tbb::parallel_for(static_cast<unsigned int>(0), size, [&](const unsigned int& i) {
-      Slicer& s = threadLocals.local();
+      Slicer& s = threadLocals.local().first;
       tbb::this_task_arena::isolate([&] {
         std::forward<F>(ini_slicer)(s, i);  // includes another tbb::parallel_for, so needs to be isolated because of s
         s.initialize_persistence_computation(ignoreInf);

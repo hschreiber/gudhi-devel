@@ -37,7 +37,8 @@
 #include <gudhi/Debug_utils.h>
 #include <gudhi/serialization_utils.h>
 #include <gudhi/Multi_filtration/multi_filtration_utils.h>
-#include <gudhi/Multi_parameter_filtered_complex.h>
+#include <gudhi/Multi_persistence/Slicer_complex_backend.h>
+#include <gudhi/Multi_persistence/Slicer_persistence_backend.h>
 // #include <gudhi/Multi_persistence/complex_helpers.h>
 // #include <gudhi/Multi_persistence/Box.h>
 #include <gudhi/Multi_persistence/Line.h>
@@ -59,24 +60,31 @@ namespace multi_persistence {
  * (2) a filtration (indexed by the complex) for each generator of (1), and
  * (3) tools to compute 1-dimensional slices of the induced multi-parameter persistence module.
  *
+ * The slicer only owns the current slice. The complex and the persistence backend are referred to by pointer and
+ * have to outlive it. Copies of a slicer share both of them. To work with an independent persistence computation, for
+ * example in parallel, clone the backend and give the clone to the copy:
+ * @code
+ * auto backend = slicer.get_persistence_algorithm()->clone();  // has to outlive the copy
+ * Slicer copy(slicer);
+ * copy.set_persistence_algorithm(backend.get());
+ * @endcode
+ *
  * TODO: more details
  *
- * @tparam MultiFiltrationValue Filtration value class respecting the @ref MultiFiltrationValue concept.
- * @tparam PersistenceAlgorithm Class respecting the @ref PersistenceAlgorithm concept. Used to compute persistence,
- * eventually vineyards and representative cycles.
+ * @tparam MultiFiltrationValue Filtration value type of the complex.
  */
-template <class MultiParameterFilteredComplex, class PersistenceAlgorithm>
+template <class MultiFiltrationValue>
 class Slicer {
  public:
-  using Complex = MultiParameterFilteredComplex; /**< Complex type. */
-  using Persistence = PersistenceAlgorithm;                 /**< Persistence algorithm type. */
-  using Filtration_value = typename Complex::Filtration_value;            /**< Filtration value type. */
-  using value_type = typename Filtration_value::value_type; /**< Numerical filtration value element type. */
-  using Index = typename Persistence::Index;                /**< Complex index type. */
-  using Dimension = typename Persistence::Dimension;        /**< Dimension type. */
-  using Map = typename Persistence::Map;                    /**< Permutation map for filtration order. */
-  using Cycle = std::vector<Index>;                         /**< Cycle type. */
-  // using Thread_safe = Thread_safe_slicer<Slicer>;           /**< Thread safe slicer type. */
+  using Filtration_value = MultiFiltrationValue;              /**< Filtration value type. */
+  using value_type = typename MultiFiltrationValue::value_type; /**< Numerical filtration value element type. */
+  using T = value_type;
+  using Complex = Slicer_complex_backend<Filtration_value>;   /**< Complex interface. */
+  using Persistence = Slicer_persistence_backend<T>; /**< Persistence backend interface. */
+  using Index = typename Persistence::Index;         /**< Complex index type. */
+  using Dimension = typename Persistence::Dimension; /**< Dimension type. */
+  using Map = typename Persistence::Map;             /**< Permutation map for filtration order. */
+  using Cycle = std::vector<Index>;                  /**< Cycle type. */
   template <typename Value = value_type>
   using Bar = Gudhi::persistence_matrix::Persistence_interval<Dimension, Value>;        /**< Bar type. */
   /**
@@ -107,85 +115,28 @@ class Slicer {
   /**
    * @brief Default constructor. Constructs an non-initialized slicer.
    */
-  Slicer() : complex_(nullptr), slice_(), persistence_() {}
+  Slicer() : complex_(nullptr), persistence_(nullptr), slice_() {}
 
   /**
-   * @brief Constructs the slicer by copying the given complex. The current slice is not initialized to a default
-   * value, it can be set with @ref set_slice or @ref push_to.
+   * @brief Constructs a slicer on the given complex, using the given backend for persistence computations. None of
+   * them is copied or owned: they have to outlive the slicer. The current slice is not initialized to a default value,
+   * it can be set with @ref set_slice or @ref push_to.
+   *
+   * The backend is not reset: if it was already used, call @ref initialize_persistence_computation before reading
+   * any result.
    *
    * It is recommended to use a complex which is ordered by dimension for better performance.
    */
-  Slicer(const Complex* complex)
-      : complex_(complex), slice_(complex->get_number_of_cycle_generators()), persistence_() {}
+  Slicer(const Slicer_complex_backend<MultiFiltrationValue>* complex,
+         Slicer_persistence_backend<typename MultiFiltrationValue::value_type>* persistence)
+      : complex_(complex), persistence_(persistence), slice_(complex->get_number_of_cycle_generators()) {}
 
-  // /**
-  //  * @brief Constructs the slicer by moving the given complex. The current slice is not initialized to a default
-  //  * value, it can be set with @ref set_slice or @ref push_to.
-  //  *
-  //  * It is recommended to use a complex which is ordered by dimension for better performance.
-  //  */
-  // Slicer(Complex&& complex)
-  //     : complex_(std::move(complex)), slice_(complex_.get_number_of_cycle_generators()), persistence_() {}
-
-  /**
-   * @brief Copy constructor. Persistence computation initialization is not updated.
-   */
-  Slicer(const Slicer& other) : complex_(other.complex_), slice_(other.slice_), persistence_() {}
-
-  // /**
-  //  * @brief Copy constructor. Persistence computation initialization is not updated.
-  //  */
-  // template <class OtherMultiFiltrationValue, class OtherPersistenceAlgorithm>
-  // Slicer(const Slicer<OtherMultiFiltrationValue, OtherPersistenceAlgorithm>& other)
-  //     : complex_(other.get_filtered_complex()),
-  //       slice_(other.get_slice().begin(), other.get_slice().end()),
-  //       persistence_() {}
-
-  /**
-   * @brief Move constructor. Persistence computation initialization is not updated.
-   */
-  Slicer(Slicer&& other) noexcept
-      : complex_(std::move(other.complex_)), slice_(std::move(other.slice_)), persistence_() {}
-
+  /** @brief Copies the slice. The complex and the persistence backend are shared. */
+  Slicer(const Slicer&) = default;
+  Slicer(Slicer&&) noexcept = default;
+  Slicer& operator=(const Slicer&) = default;
+  Slicer& operator=(Slicer&&) noexcept = default;
   ~Slicer() = default;
-
-  /**
-   * @brief Assign operator. Persistence computation initialization is not updated.
-   */
-  Slicer& operator=(const Slicer& other) {
-    if (&other == this) return *this;
-
-    complex_ = other.complex_;
-    slice_ = other.slice_;
-    persistence_ = Persistence();
-
-    return *this;
-  }
-
-  // /**
-  //  * @brief Assign operator. Persistence computation initialization is not updated.
-  //  */
-  // template <class OtherMultiFiltrationValue, class OtherPersistenceAlgorithm>
-  // Slicer& operator=(const Slicer<OtherMultiFiltrationValue, OtherPersistenceAlgorithm>& other) {
-  //   complex_ = other.get_filtered_complex();
-  //   slice_ = std::vector<value_type>(other.get_slice().begin(), other.get_slice().end());
-  //   persistence_ = Persistence();
-
-  //   return *this;
-  // }
-
-  /**
-   * @brief Move assign operator. Persistence computation initialization is not updated.
-   */
-  Slicer& operator=(Slicer&& other) noexcept {
-    if (&other == this) return *this;
-
-    complex_ = std::move(other.complex_);
-    slice_ = std::move(other.slice_);
-    persistence_ = Persistence();
-
-    return *this;
-  }
 
   // TODO: swap ?
 
@@ -223,7 +174,10 @@ class Slicer {
    * are not stored in the container. That means that the size can be smaller than what
    * @ref get_number_of_cycle_generators returns.
    */
-  const Map& get_current_order() const { return persistence_.get_current_order(); }
+  const Map& get_current_order() const {
+    static const Map empty;
+    return persistence_ == nullptr ? empty : persistence_->get_current_order();
+  }
 
   /**
    * @brief Returns a const reference to the current slice. It can be initialized or updated with @ref set_slice
@@ -241,7 +195,12 @@ class Slicer {
    * @brief Returns a const reference to the class computing the persistence of the current slice. It will be
    * initialized with @ref initialize_persistence_computation.
    */
-  const Persistence& get_persistence_algorithm() const { return persistence_; }
+  Persistence* get_persistence_algorithm() const { return persistence_; }
+
+  /**
+   * @brief Changes the persistence backend. It is not owned by the slicer and is not reset.
+   */
+  void set_persistence_algorithm(Persistence* persistence) { persistence_ = persistence; }
 
   // /**
   //  * @brief Returns a box which corners are respectively the greatest common lower bound of all finite filtration
@@ -339,7 +298,7 @@ class Slicer {
    */
   template <class Line_like = std::initializer_list<value_type>>
   void push_to(const Line_like& line) {
-    _push_to(Line<typename Line_like::value_type>(line));
+    push_to(Line<typename Line_like::value_type>(line));
   }
 
   /**
@@ -349,7 +308,17 @@ class Slicer {
    */
   template <class U>
   void push_to(const Line<U>& line) {
-    _push_to(line);
+    const auto& filtrationValues = complex_->get_filtration_values();
+    slice_.resize(filtrationValues.size());
+#ifdef GUDHI_USE_TBB
+    tbb::parallel_for(std::size_t(0), filtrationValues.size(), [&](std::size_t i) {
+      slice_[i] = line.template compute_forward_intersection<value_type>(filtrationValues[i]);
+    });
+#else
+    for (std::size_t i = 0; i < filtrationValues.size(); ++i) {
+      slice_[i] = line.template compute_forward_intersection<value_type>(filtrationValues[i]);
+    }
+#endif
   }
 
   // /**
@@ -421,7 +390,7 @@ class Slicer {
   /**
    * @brief Returns true if and only if @ref initialize_persistence_computation was properly called.
    */
-  [[nodiscard]] bool persistence_computation_is_initialized() const { return persistence_.is_initialized(); }
+  [[nodiscard]] bool persistence_computation_is_initialized() const { return persistence_ != nullptr && persistence_->is_initialized_on(complex_); }
 
   /**
    * @brief Initializes the persistence computation of the current slice. If the slice was not set properly as
@@ -433,7 +402,7 @@ class Slicer {
    * Default value: false.
    */
   void initialize_persistence_computation(bool ignoreInf = false) {
-    persistence_.initialize(*complex_, slice_, ignoreInf);
+    persistence_->initialize(*complex_, slice_, ignoreInf);
   }
 
   /**
@@ -450,7 +419,7 @@ class Slicer {
    * if the update method of the template parameter `PersistenceAlgorithm` does not permit this feature.
    * Default value: false.
    */
-  void update_persistence_computation(bool ignoreInf = false) { persistence_.update(slice_, ignoreInf); }
+  void update_persistence_computation(bool ignoreInf = false) { persistence_->update(slice_, ignoreInf); }
 
   /**
    * @brief Returns the barcode of the current slice. The barcode format will change depending on the template values.
@@ -512,18 +481,17 @@ class Slicer {
    * current state. So should be true at least the first time the method is used. Default: true.
    */
   std::vector<std::vector<Cycle>> get_representative_cycles(bool update = true) {
-    static_assert(Persistence::has_rep_cycles,
-                  "Representative cycles not enabled by the chosen PersistenceAlgorithm class.");
+    _check_representative_cycles_support();
 
     const auto& dimensions = complex_->get_dimensions();
     // to trigger global update which is faster with parallelization
-    auto cycleKeys = persistence_.get_all_representative_cycles(update);
+    auto cycleKeys = persistence_->get_all_representative_cycles(update);
     auto numCycles = cycleKeys.size();
     std::vector<std::vector<Cycle>> out(complex_->get_max_dimension() + 1);
     for (auto& cyclesDim : out) cyclesDim.reserve(numCycles);
     // to ensure same order than for barcode by dim
     for (Index i = 0; i < numCycles; ++i) {
-      auto cycle = persistence_.get_representative_cycle(i, false);
+      auto cycle = persistence_->get_representative_cycle(i, false);
       GUDHI_CHECK(!cycle.empty(), std::runtime_error("A cycle should not be empty..."));
       // assumes cycle to be never empty & all faces have same dimension
       out[dimensions[cycle[0]]].push_back({cycle.begin(), cycle.end()});
@@ -546,20 +514,19 @@ class Slicer {
    * current state. So should be true at least the first time the method is used. Default: true.
    */
   std::vector<Cycle> get_representative_cycles_in_dim(Dimension dimension, bool update = true) {
-    static_assert(Persistence::has_rep_cycles,
-                  "Representative cycles not enabled by the chosen PersistenceAlgorithm class.");
+    _check_representative_cycles_support();
 
     GUDHI_CHECK(dimension >= 0, std::invalid_argument("Given dimension is not valid."));
 
     // to trigger global update which is faster with parallelization
-    auto cycleKeys = persistence_.get_all_representative_cycles(update, dimension);
+    auto cycleKeys = persistence_->get_all_representative_cycles(update, dimension);
     std::vector<Cycle> out(cycleKeys.size());
     Index i = 0;
     Index curr = 0;
     // to ensure same order than for barcode by dim
-    for (const auto& bar : persistence_.get_barcode()) {
+    for (const auto& bar : persistence_->get_barcode()) {
       if (bar.dim == dimension) {
-        auto cycle = persistence_.get_representative_cycle(i, false);
+        auto cycle = persistence_->get_representative_cycle(i, false);
         out[curr].assign(cycle.begin(), cycle.end());
         ++curr;
       }
@@ -583,10 +550,9 @@ class Slicer {
    * in its current state. So should be true at least the first time the method is used. Default: true.
    */
   Cycle get_most_persistent_cycle(Dimension dim = 1, bool update = true) {
-    static_assert(Persistence::has_rep_cycles,
-                  "Representative cycles not enabled by the chosen PersistenceAlgorithm class.");
+    _check_representative_cycles_support();
 
-    auto barcodeIndices = persistence_.get_barcode();
+    auto barcodeIndices = persistence_->get_barcode();
 
     Index maxIndex = -1;
     Index maxBirth = std::numeric_limits<Index>::max();
@@ -594,11 +560,11 @@ class Slicer {
     Index i = 0;
     for (const auto& bar : barcodeIndices) {
       if (bar.dim == dim) {
-        if (bar.death == Persistence::nullDeath) {
+        if (bar.death == nullDeath_) {
           if (maxBirth > bar.birth) {
             maxBirth = bar.birth;
             maxIndex = i;
-            maxLength = Filtration_value::T_inf;
+            maxLength = Gudhi::multi_filtration::detail::MF_T_inf<value_type>;
           }
         } else {
           value_type length = std::abs(slice_[bar.death] - slice_[bar.birth]);
@@ -613,7 +579,7 @@ class Slicer {
 
     if (maxIndex == static_cast<Index>(-1)) return {};
 
-    auto cycle = persistence_.get_representative_cycle(maxIndex, update);
+    auto cycle = persistence_->get_representative_cycle(maxIndex, update);
     return {cycle.begin(), cycle.end()};
   }
 
@@ -634,8 +600,7 @@ class Slicer {
    * in their current state. So should be true at least the first time the method is used. Default: true.
    */
   std::vector<Cycle> get_n_most_persistent_cycles(Dimension dim = 1, Index n = 1, bool update = true) {
-    static_assert(Persistence::has_rep_cycles,
-                  "Representative cycles not enabled by the chosen PersistenceAlgorithm class.");
+    _check_representative_cycles_support();
 
     if (n < 1) return {};
     if (n == 1) {
@@ -644,7 +609,7 @@ class Slicer {
       return {std::move(cycle)};
     }
 
-    auto barcodeIndices = persistence_.get_barcode();
+    auto barcodeIndices = persistence_->get_barcode();
 
     Index numberOfBars = 0;
     for (const auto& bar : barcodeIndices) {
@@ -658,7 +623,7 @@ class Slicer {
       Index i = 0;
       for (const auto& bar : barcodeIndices) {
         if (bar.dim == dim) {
-          auto cycle = persistence_.get_representative_cycle(i, update);
+          auto cycle = persistence_->get_representative_cycle(i, update);
           return {cycle.begin(), cycle.end()};
         }
         ++i;
@@ -675,7 +640,7 @@ class Slicer {
     tbb::parallel_for(static_cast<Index>(0), static_cast<Index>(barcodeIndices.size()), [&](Index i) {
       const auto& bar = barcodeIndices[i];
       if (bar.dim == dim) {
-        lengths[i] = std::abs((bar.death == Persistence::nullDeath ? inf : slice_[bar.death]) - slice_[bar.birth]);
+        lengths[i] = std::abs((bar.death == nullDeath_ ? inf : slice_[bar.death]) - slice_[bar.birth]);
       }
     });
 #else
@@ -686,7 +651,7 @@ class Slicer {
     Index curr = 0;
     for (const auto& bar : barcodeIndices) {
       if (bar.dim == dim) {
-        lengths[curr] = std::abs((bar.death == Persistence::nullDeath ? inf : slice_[bar.death]) - slice_[bar.birth]);
+        lengths[curr] = std::abs((bar.death == nullDeath_ ? inf : slice_[bar.death]) - slice_[bar.birth]);
         barcodeIdx[curr] = i;
         ++curr;
       }
@@ -707,9 +672,9 @@ class Slicer {
     for (Index i = 0; i < n; ++i) {
 #ifdef GUDHI_USE_TBB
       // when update is true, this method cannot be parallelized... But n should be relatively small anyway.
-      auto cycle = persistence_.get_representative_cycle(lengthIdx[i], update);
+      auto cycle = persistence_->get_representative_cycle(lengthIdx[i], update);
 #else
-      auto cycle = persistence_.get_representative_cycle(barcodeIdx[lengthIdx[i]], update);
+      auto cycle = persistence_->get_representative_cycle(barcodeIdx[lengthIdx[i]], update);
 #endif
       cycles[i] = {cycle.begin(), cycle.end()};
     }
@@ -831,7 +796,8 @@ class Slicer {
     stream << "-------------------- Slicer \n";
 
     stream << "--- Filtered complex \n";
-    stream << *slicer.complex_;
+    if (slicer.complex_ != nullptr) stream << *slicer.complex_;
+    else stream << "uninitialized\n";
 
     stream << "--- Order \n";
     stream << "{";
@@ -854,29 +820,20 @@ class Slicer {
    * @brief Equality operator. Tests only equality of the underlying complexes.
    */
   friend bool operator==(const Slicer& a, const Slicer& b) {
-    return a.complex_ == b.complex_ || *a.complex_ == *b.complex_;
+    return a.complex_ == b.complex_ ||
+           (a.complex_ != nullptr && b.complex_ != nullptr && a.complex_->is_equal(*b.complex_));
   }
 
  private:
-  Complex const* complex_;         /**< Complex storing all boundaries, filtration values and dimensions. */
-  /**
-   * @brief Filtration values of the current slice. The indices corresponds to those in complex_.
-   */
-  std::vector<value_type> slice_;
-  Persistence persistence_; /**< Class for persistence computations. */
+  static constexpr Index nullDeath_ = Persistence::Bar::inf;
 
-  template <class U>
-  void _push_to(const Line<U>& line) {
-    const auto& filtrationValues = complex_->get_filtration_values();
-#ifdef GUDHI_USE_TBB
-    tbb::parallel_for(Index(0), Index(filtrationValues.size()), [&](Index i) {
-      slice_[i] = line.template compute_forward_intersection<value_type>(filtrationValues[i]);
-    });
-#else
-    for (Index i = 0; i < filtrationValues.size(); i++) {
-      slice_[i] = line.template compute_forward_intersection<T>(filtrationValues[i]);
-    }
-#endif
+  Complex const* complex_;    /**< Complex, not owned. */
+  Persistence* persistence_;  /**< Class for persistence computations, not owned. */
+  std::vector<value_type> slice_;
+
+  void _check_representative_cycles_support() const {
+    if (!persistence_->supports_representative_cycles())
+      throw std::logic_error("Representative cycles are not enabled by the chosen persistence backend.");
   }
 
   template <bool idx, class Interval, typename Value>
@@ -886,11 +843,11 @@ class Slicer {
     if constexpr (idx) {
       birth = bar.birth;
       death = -1;
-      if (bar.death != Persistence::nullDeath) death = bar.death;
+      if (bar.death != nullDeath_) death = bar.death;
     } else {
       birth = slice_[bar.birth];
       death = inf;
-      if (bar.death != Persistence::nullDeath) death = slice_[bar.death];
+      if (bar.death != nullDeath_) death = slice_[bar.death];
       if (!(birth <= death)) {
         birth = inf;
         death = inf;
@@ -900,7 +857,7 @@ class Slicer {
 
   template <bool idx, typename Value>
   Barcode<Value> _get_barcode(int maxDim) {
-    auto barcodeIndices = persistence_.get_barcode();
+    auto barcodeIndices = persistence_->get_barcode();
     Barcode<Value> out(barcodeIndices.size());
     Index i = 0;
     for (const auto& bar : barcodeIndices) {
@@ -920,7 +877,7 @@ class Slicer {
     Multi_dimensional_barcode<Value> out(maxDim + 1);
     Value birth, death;
     Dimension dim;
-    for (const auto& bar : persistence_.get_barcode()) {
+    for (const auto& bar : persistence_->get_barcode()) {
       if (bar.dim <= maxDim) {
         _retrieve_interval<idx>(bar, dim, birth, death);
         out[dim].emplace_back(birth, death, dim);
@@ -931,7 +888,7 @@ class Slicer {
 
   template <bool idx, typename Value>
   Flat_barcode<Value> _get_flat_barcode(int maxDim) {
-    auto barcodeIndices = persistence_.get_barcode();
+    auto barcodeIndices = persistence_->get_barcode();
     Flat_barcode<Value> out(barcodeIndices.size());
     Index i = 0;
     Dimension dim;  // dummy
@@ -950,7 +907,7 @@ class Slicer {
     Multi_dimensional_flat_barcode<Value> out(maxDim + 1);
     Value birth, death;
     Dimension dim;
-    for (const auto& bar : persistence_.get_barcode()) {
+    for (const auto& bar : persistence_->get_barcode()) {
       if (bar.dim <= maxDim) {
         _retrieve_interval<idx>(bar, dim, birth, death);
         out[dim].emplace_back(std::array<Value, 2>{birth, death});

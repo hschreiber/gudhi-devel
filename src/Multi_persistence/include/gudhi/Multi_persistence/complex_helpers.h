@@ -421,7 +421,7 @@ inline FilteredComplex build_complex_from_scc_file(
 
   file.close();
 
-  return Complex(std::move(boundaries), std::move(dimensions), std::move(filtrationValues));
+  return FilteredComplex(std::move(boundaries), std::move(dimensions), std::move(filtrationValues));
 }
 
 /**
